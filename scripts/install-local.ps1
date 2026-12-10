@@ -1,0 +1,75 @@
+param(
+    [switch]$NoLaunch
+)
+
+$ErrorActionPreference = "Stop"
+
+$repoRoot   = Split-Path -Parent $PSScriptRoot
+$releaseDir = Join-Path $repoRoot "app\bin\x64\Release\net8.0-windows10.0.22621.0\win-x64"
+$coreDll    = Join-Path $repoRoot "core\target\release\tomos_core.dll"
+$installDir = Join-Path $env:LOCALAPPDATA "Programs\Tomos"
+$startMenu  = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+$shortcut   = Join-Path $startMenu "Tomos.lnk"
+
+if (-not (Test-Path (Join-Path $releaseDir "Tomos.exe"))) {
+    throw "Release build not found at $releaseDir. Build app\Tomos.csproj -c Release first."
+}
+
+Get-Process -Name "Tomos" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 350
+
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+$robocopyArgs = @($releaseDir, $installDir, "/MIR", "/NFL", "/NDL", "/NJH", "/NJS", "/NP", "/R:3", "/W:1")
+& robocopy @robocopyArgs | Out-Null
+if ($LASTEXITCODE -ge 8) {
+    throw "robocopy failed with exit code $LASTEXITCODE"
+}
+
+if (Test-Path $coreDll) {
+    Copy-Item -Force $coreDll (Join-Path $installDir "tomos_core.dll")
+}
+
+$installedExe = Join-Path $installDir "Tomos.exe"
+$installedIco = Join-Path $installDir "Assets\Tomos.ico"
+if (-not (Test-Path $installedIco)) { $installedIco = $installedExe }
+
+$wsh = New-Object -ComObject WScript.Shell
+$lnk = $wsh.CreateShortcut($shortcut)
+$lnk.TargetPath       = $installedExe
+$lnk.WorkingDirectory = $installDir
+$lnk.IconLocation     = "$installedIco,0"
+$lnk.Description      = "Tomos - Native Windows 11 EPUB, PDF & Manga Reader"
+$lnk.Save()
+
+$uninstallBat = Join-Path $installDir "uninstall.cmd"
+@"
+@echo off
+taskkill /F /IM Tomos.exe >nul 2>&1
+del /F /Q "$shortcut" >nul 2>&1
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tomos" /f >nul 2>&1
+start "" /B cmd /c "timeout /t 1 /nobreak >nul & rmdir /S /Q ""$installDir"""
+"@ | Set-Content -Encoding ASCII -Path $uninstallBat
+
+$regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tomos"
+New-Item -Path $regPath -Force | Out-Null
+$sizeKb = [int](((Get-ChildItem $installDir -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1KB)
+Set-ItemProperty -Path $regPath -Name "DisplayName"     -Value "Tomos"
+Set-ItemProperty -Path $regPath -Name "DisplayVersion"  -Value "1.0.0"
+Set-ItemProperty -Path $regPath -Name "Publisher"       -Value "mauneven"
+Set-ItemProperty -Path $regPath -Name "InstallLocation" -Value $installDir
+Set-ItemProperty -Path $regPath -Name "DisplayIcon"     -Value $installedIco
+Set-ItemProperty -Path $regPath -Name "UninstallString" -Value "`"$uninstallBat`""
+Set-ItemProperty -Path $regPath -Name "NoModify"        -Value 1 -Type DWord
+Set-ItemProperty -Path $regPath -Name "NoRepair"        -Value 1 -Type DWord
+Set-ItemProperty -Path $regPath -Name "EstimatedSize"   -Value $sizeKb -Type DWord
+
+Write-Host "TOMOS_INSTALLED_OK -> $installedExe"
+Write-Host "START_MENU_SHORTCUT -> $shortcut"
+
+if (-not $NoLaunch) {
+    $p = Start-Process -FilePath $installedExe -WorkingDirectory $installDir -PassThru
+    Start-Sleep -Seconds 2
+    if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) {
+        Write-Host "TOMOS_LAUNCHED_OK PID=$($p.Id)"
+    }
+}

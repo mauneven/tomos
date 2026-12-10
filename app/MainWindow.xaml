@@ -1,0 +1,721 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Tomos.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Tomos">
+
+    <Grid x:Name="RootGrid"
+          AllowDrop="True"
+          DragOver="RootGrid_DragOver"
+          Drop="RootGrid_Drop"
+          PreviewKeyDown="RootGrid_PreviewKeyDown"
+          SizeChanged="RootGrid_SizeChanged">
+
+        <!-- ==================== MAIN LIBRARY SHELL (Sator-Grade Native Fluent Architecture) ==================== -->
+        <Grid x:Name="LibraryShellGrid">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="40" /> <!-- Slim Integrated Windows 11 Titlebar -->
+                <RowDefinition Height="*" />  <!-- Calm Sidebar + Elevated Workspace Surface -->
+            </Grid.RowDefinitions>
+
+            <!-- 1. SLIM INTEGRATED WINDOWS 11 FLUENT TITLEBAR -->
+            <Grid x:Name="TopTitleBarGrid" Grid.Row="0" Padding="14,0,0,0">
+                <Grid x:Name="TitleBarDragRegion" Background="Transparent" />
+
+                <StackPanel Orientation="Horizontal"
+                            Spacing="9"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Left"
+                            IsHitTestVisible="False">
+                    <Image Source="ms-appx:///Assets/Store/Square44x44Logo.png" Width="18" Height="18" />
+                    <TextBlock x:Name="TitleBarAppNameText"
+                               Text="Tomos"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 2. MAIN WORKSPACE: CALM SIDEBAR + ELEVATED CONTENT SURFACE -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="NavSidebarColumn" Width="222" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- LEFT SIDEBAR (Zero Promo Spam — Pure Navigation) -->
+                <Grid x:Name="LeftNavGrid" Grid.Column="0" Padding="10,4,10,10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <ScrollViewer Grid.Row="0"
+                                  VerticalScrollBarVisibility="Hidden"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Spacing="14" Padding="0,0,2,0">
+                            <!-- Primary Library Navigation -->
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="SideLibraryHeader"
+                                           Text="LIBRARY"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Margin="10,2,0,4"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+
+                                <Button x:Name="NavLibraryBtn"
+                                        Tag="library"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        Height="34" Padding="10,0"
+                                        CornerRadius="7" BorderThickness="0"
+                                        Background="Transparent"
+                                        Click="NavSection_Click">
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <FontIcon Glyph="&#xE8F1;" FontSize="14" />
+                                            <TextBlock x:Name="NavLibraryLabel" Text="Library" FontSize="13" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="NavLibraryCount" FontSize="11.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+
+                                <Button x:Name="NavReadingBtn"
+                                        Tag="reading"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        Height="34" Padding="10,0"
+                                        CornerRadius="7" BorderThickness="0"
+                                        Background="Transparent"
+                                        Click="NavSection_Click">
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <FontIcon Glyph="&#xE736;" FontSize="14" />
+                                            <TextBlock x:Name="NavReadingLabel" Text="Reading" FontSize="13" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="NavReadingCount" FontSize="11.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+
+                                <Button x:Name="NavFinishedBtn"
+                                        Tag="finished"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        Height="34" Padding="10,0"
+                                        CornerRadius="7" BorderThickness="0"
+                                        Background="Transparent"
+                                        Click="NavSection_Click">
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <FontIcon Glyph="&#xE73E;" FontSize="14" />
+                                            <TextBlock x:Name="NavFinishedLabel" Text="Finished" FontSize="13" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="NavFinishedCount" FontSize="11.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+
+                                <Button x:Name="NavFavoritesBtn"
+                                        Tag="favorites"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        Height="34" Padding="10,0"
+                                        CornerRadius="7" BorderThickness="0"
+                                        Background="Transparent"
+                                        Click="NavSection_Click">
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <FontIcon Glyph="&#xEB51;" FontSize="14" />
+                                            <TextBlock x:Name="NavFavoritesLabel" Text="Favorites" FontSize="13" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="NavFavoritesCount" FontSize="11.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                            </StackPanel>
+
+                            <!-- Custom Collections / Shelves -->
+                            <StackPanel Spacing="2">
+                                <Grid Margin="10,2,2,2">
+                                    <TextBlock x:Name="NavCollectionsHeader"
+                                               Text="COLLECTIONS"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <Button x:Name="NewCollectionButton"
+                                            HorizontalAlignment="Right"
+                                            Width="24" Height="24" Padding="0"
+                                            CornerRadius="6" BorderThickness="0"
+                                            Background="Transparent"
+                                            Click="NewCollectionButton_Click">
+                                        <FontIcon Glyph="&#xE710;" FontSize="11" />
+                                    </Button>
+                                </Grid>
+                                <StackPanel x:Name="CollectionsNavPanel" Spacing="2" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Sidebar Footer: Clean Settings Only -->
+                    <StackPanel Grid.Row="1" Spacing="2" Margin="0,8,0,0">
+                        <Border x:Name="SidebarFooterDivider" Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="4,0,4,6" />
+                        <Button x:Name="NavSettingsBtn"
+                                Tag="settings"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                Height="34" Padding="10,0"
+                                CornerRadius="7" BorderThickness="0"
+                                Background="Transparent"
+                                Click="NavSection_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xE713;" FontSize="14" />
+                                <TextBlock x:Name="NavSettingsLabel" Text="Settings" FontSize="13" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- RIGHT ELEVATED WORKSPACE SURFACE -->
+                <Border x:Name="MainWorkspaceBorder"
+                        Grid.Column="1"
+                        Margin="0,2,10,10"
+                        CornerRadius="10"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <!-- PAGE 1: LIBRARY & COLLECTIONS -->
+                        <Grid x:Name="LibraryPageGrid" Visibility="Visible">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" /> <!-- Clean Action Toolbar -->
+                                <RowDefinition Height="*" />    <!-- Bookshelf Content -->
+                            </Grid.RowDefinitions>
+
+                            <!-- Action Toolbar (Crisp Rectangular Fluent Controls — Zero Clipping at Any Width) -->
+                            <Grid x:Name="LibraryToolbarGrid"
+                                  Grid.Row="0"
+                                  Padding="18,10,18,10"
+                                  ColumnSpacing="10"
+                                  BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                  BorderThickness="0,0,0,1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Button x:Name="AddBooksButton"
+                                            Style="{ThemeResource AccentButtonStyle}"
+                                            Height="32" Padding="12,0"
+                                            CornerRadius="6"
+                                            Click="AddBooksButton_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE710;" FontSize="12" />
+                                            <TextBlock x:Name="AddBooksLabel" Text="Add Books" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="ScanFolderButton"
+                                            Height="32" Padding="11,0"
+                                            CornerRadius="6"
+                                            Click="ScanFolderButton_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE8B7;" FontSize="12" />
+                                            <TextBlock x:Name="ScanFolderLabel" Text="Scan Folder" FontSize="12.5" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+
+                                <!-- Right Search Box -->
+                                <AutoSuggestBox x:Name="LibrarySearchBox"
+                                                Grid.Column="2"
+                                                Width="250"
+                                                VerticalAlignment="Center"
+                                                QueryIcon="Find"
+                                                PlaceholderText="Search books, authors..."
+                                                TextChanged="LibrarySearchBox_TextChanged" />
+                            </Grid>
+
+                            <!-- Bookshelf Scrollable Body -->
+                            <ScrollViewer x:Name="LibraryScrollViewer"
+                                          Grid.Row="1"
+                                          Padding="22,18,22,26"
+                                          VerticalScrollBarVisibility="Auto">
+                                <StackPanel Spacing="18">
+                                    <!-- Continue Reading Hero Card -->
+                                    <Border x:Name="ContinueHeroCard"
+                                            Visibility="Collapsed"
+                                            CornerRadius="10"
+                                            Padding="16,14"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border x:Name="ContinueCoverBorder"
+                                                    Width="74" Height="106"
+                                                    CornerRadius="6"
+                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                    BorderThickness="1">
+                                                <Grid>
+                                                    <Image x:Name="ContinueCoverPlaceholder" Source="ms-appx:///Assets/Store/Square150x150Logo.png" Width="34" Height="34" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <Image x:Name="ContinueCoverImage" Stretch="UniformToFill" />
+                                                </Grid>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                                <TextBlock x:Name="ContinueSectionLabel"
+                                                           Text="CONTINUE READING"
+                                                           FontSize="11"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                <TextBlock x:Name="ContinueTitleText"
+                                                           FontSize="18"
+                                                           FontWeight="SemiBold"
+                                                           MaxLines="1"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock x:Name="ContinueAuthorText"
+                                                           FontSize="13"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           MaxLines="1"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <StackPanel Spacing="4" Margin="0,6,0,0" MaxWidth="360" HorizontalAlignment="Left">
+                                                    <ProgressBar x:Name="ContinueProgressBar" Minimum="0" Maximum="100" Value="0" Width="280" />
+                                                    <TextBlock x:Name="ContinueMetaText"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                            <Button x:Name="ContinueResumeBtn"
+                                                    Grid.Column="2"
+                                                    Style="{ThemeResource AccentButtonStyle}"
+                                                    VerticalAlignment="Center"
+                                                    Height="36"
+                                                    Padding="16,0"
+                                                    CornerRadius="6"
+                                                    Click="ContinueResumeBtn_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                                    <FontIcon Glyph="&#xE736;" FontSize="13" />
+                                                    <TextBlock x:Name="ContinueResumeLabel" Text="Continue" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Section Heading + Crisp Rectangular Segmented Filter + Sort -->
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                            <TextBlock x:Name="SectionTitleText"
+                                                       Text="Library"
+                                                       FontSize="20"
+                                                       FontWeight="SemiBold" />
+                                            <TextBlock x:Name="SectionCountText"
+                                                       FontSize="13"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       VerticalAlignment="Bottom"
+                                                       Margin="0,0,0,2" />
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <!-- Crisp Rectangular Windows 11 Fluent Segmented Format Switcher -->
+                                            <Border x:Name="FormatSwitcherBorder"
+                                                    CornerRadius="6"
+                                                    Padding="3"
+                                                    Height="32"
+                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                                    <Button x:Name="FilterAllBtn" Tag="all" Height="24" MinWidth="42" Padding="10,0" CornerRadius="4" BorderThickness="0" FontSize="12" Click="FormatFilter_Click" Content="All" />
+                                                    <Button x:Name="FilterEpubBtn" Tag="epub" Height="24" MinWidth="46" Padding="10,0" CornerRadius="4" BorderThickness="0" FontSize="12" Click="FormatFilter_Click" Content="EPUB" />
+                                                    <Button x:Name="FilterPdfBtn" Tag="pdf" Height="24" MinWidth="42" Padding="10,0" CornerRadius="4" BorderThickness="0" FontSize="12" Click="FormatFilter_Click" Content="PDF" />
+                                                    <Button x:Name="FilterCbzBtn" Tag="cbz" Height="24" MinWidth="54" Padding="10,0" CornerRadius="4" BorderThickness="0" FontSize="12" Click="FormatFilter_Click" Content="Manga" />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <ComboBox x:Name="SortComboBox"
+                                                      MinWidth="148"
+                                                      Height="32"
+                                                      VerticalAlignment="Center"
+                                                      SelectionChanged="SortComboBox_SelectionChanged" />
+
+                                            <!-- Crisp Grid / List View Switcher -->
+                                            <Border x:Name="ViewSwitcherBorder"
+                                                    CornerRadius="6"
+                                                    Padding="3"
+                                                    Height="32"
+                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                                    <Button x:Name="ViewGridBtn" Tag="grid" Width="28" Height="24" Padding="0" CornerRadius="4" BorderThickness="0" Click="ViewMode_Click">
+                                                        <FontIcon Glyph="&#xF0E2;" FontSize="12" />
+                                                    </Button>
+                                                    <Button x:Name="ViewListBtn" Tag="list" Width="28" Height="24" Padding="0" CornerRadius="4" BorderThickness="0" Click="ViewMode_Click">
+                                                        <FontIcon Glyph="&#xE8FD;" FontSize="12" />
+                                                    </Button>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Empty State -->
+                                    <Border x:Name="EmptyLibraryState"
+                                            Visibility="Collapsed"
+                                            CornerRadius="10"
+                                            Padding="36,48"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1">
+                                        <StackPanel HorizontalAlignment="Center" Spacing="12" MaxWidth="460">
+                                            <Image Source="ms-appx:///Assets/Store/Square150x150Logo.png" Width="56" Height="56" HorizontalAlignment="Center" />
+                                            <TextBlock x:Name="EmptyLibraryTitle"
+                                                       Text="Your bookshelf is ready"
+                                                       Style="{StaticResource SubtitleTextBlockStyle}"
+                                                       TextAlignment="Center" />
+                                            <TextBlock x:Name="EmptyLibraryDesc"
+                                                       Text="Drop .epub, .pdf, or .cbz files anywhere here — or click Add Books to build your personal library."
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       TextAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,6,0,0">
+                                                <Button Style="{ThemeResource AccentButtonStyle}" CornerRadius="6" Height="34" Padding="14,0" Click="AddBooksButton_Click">
+                                                    <TextBlock x:Name="EmptyAddBooksLabel" Text="Add Books" />
+                                                </Button>
+                                                <Button CornerRadius="6" Height="34" Padding="14,0" Click="ScanFolderButton_Click">
+                                                    <TextBlock x:Name="EmptyScanFolderLabel" Text="Scan Folder" />
+                                                </Button>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Responsive Bookshelf Grid -->
+                                    <GridView x:Name="BooksGridView"
+                                              SelectionMode="None">
+                                        <GridView.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <ItemsWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="12" />
+                                            </ItemsPanelTemplate>
+                                        </GridView.ItemsPanel>
+                                        <GridView.ItemContainerStyle>
+                                            <Style TargetType="GridViewItem">
+                                                <Setter Property="Margin" Value="0,0,14,18" />
+                                                <Setter Property="Padding" Value="0" />
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                                            </Style>
+                                        </GridView.ItemContainerStyle>
+                                    </GridView>
+
+                                    <!-- Compact Scannable Library List View -->
+                                    <StackPanel x:Name="BooksListPanel" Spacing="6" Visibility="Collapsed" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- PAGE 2: SETTINGS & PERSONALIZATION (Full-Width Responsive Fluent Layout) -->
+                        <ScrollViewer x:Name="SettingsScrollViewer"
+                                      Visibility="Collapsed"
+                                      Padding="28,22,28,36"
+                                      HorizontalContentAlignment="Stretch"
+                                      VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="SettingsContentPanel" Spacing="18" HorizontalAlignment="Stretch" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- ==================== DEDICATED NATIVE READER OVERLAY (True Transparent Mica/Acrylic Support!) ==================== -->
+        <Grid x:Name="ReaderOverlay"
+              Visibility="Collapsed"
+              Background="Transparent">
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="ReaderTopBarRow" Height="44" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="48" />
+            </Grid.RowDefinitions>
+
+            <!-- Reader Top Toolbar (Translucent / Matches Reading Surface) -->
+            <Grid x:Name="ReaderTopBar"
+                  Grid.Row="0"
+                  Padding="12,0,148,0"
+                  ColumnSpacing="8"
+                  Background="Transparent"
+                  BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                  BorderThickness="0,0,0,1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Grid x:Name="ReaderDragRegion" Grid.Column="0" Grid.ColumnSpan="3" Background="Transparent" />
+
+                <Button x:Name="ReaderBackBtn"
+                        Grid.Column="0"
+                        Height="32"
+                        Padding="10,0"
+                        CornerRadius="6"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="ReaderBackBtn_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE72B;" FontSize="13" />
+                        <TextBlock x:Name="ReaderBackLabel" Text="Library" FontSize="12.5" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="0" IsHitTestVisible="False" MaxWidth="520">
+                    <TextBlock x:Name="ReaderBookTitleText"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               TextAlignment="Center"
+                               MaxLines="1"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="ReaderSubtitleText"
+                               FontSize="11"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextAlignment="Center"
+                               MaxLines="1"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                    <ToggleButton x:Name="ReaderTocBtn" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Tag="toc" Click="ReaderDrawerToggle_Click">
+                        <FontIcon Glyph="&#xE8FD;" FontSize="13.5" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="ReaderSearchBtn" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Tag="search" Click="ReaderDrawerToggle_Click">
+                        <FontIcon Glyph="&#xE721;" FontSize="13.5" />
+                    </ToggleButton>
+                    <Button x:Name="ReaderQuickBookmarkBtn" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="ReaderQuickBookmarkBtn_Click">
+                        <FontIcon x:Name="ReaderQuickBookmarkIcon" Glyph="&#xE734;" FontSize="13.5" />
+                    </Button>
+                    <ToggleButton x:Name="ReaderBookmarksBtn" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Tag="bookmarks" Click="ReaderDrawerToggle_Click">
+                        <FontIcon Glyph="&#xE728;" FontSize="13.5" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="ReaderHighlightsBtn" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Tag="highlights" Click="ReaderDrawerToggle_Click">
+                        <FontIcon Glyph="&#xE70F;" FontSize="13.5" />
+                    </ToggleButton>
+                    <Button x:Name="ReaderAppearanceBtn" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="ReaderAppearanceBtn_Click">
+                        <FontIcon Glyph="&#xE8D2;" FontSize="13.5" />
+                    </Button>
+                    <Button x:Name="ReaderFullscreenBtn" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="ReaderFullscreenBtn_Click">
+                        <FontIcon x:Name="ReaderFullscreenIcon" Glyph="&#xE740;" FontSize="13.5" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Reader Main Body + Optional Side Drawer -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="ReaderDrawerColumn" Width="0" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Reading Surface (Transparent by default so Mica / Acrylic shines right through!) -->
+                <Grid x:Name="ReaderSurfaceGrid" Grid.Column="0" Background="Transparent">
+                    <!-- Subtle 2px live reading progress line -->
+                    <ProgressBar x:Name="ReaderLiveProgressBar"
+                                 Minimum="0" Maximum="100" Value="0"
+                                 Height="2" MinHeight="2"
+                                 VerticalAlignment="Top"
+                                 HorizontalAlignment="Stretch"
+                                 IsHitTestVisible="False"
+                                 Opacity="0.72"
+                                 Canvas.ZIndex="8" />
+
+                    <ProgressRing x:Name="ReaderProgressRing"
+                                  Width="36" Height="36"
+                                  IsActive="False"
+                                  Visibility="Collapsed"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"
+                                  Canvas.ZIndex="10" />
+
+                    <!-- 1. Native EPUB Reader Canvas -->
+                    <ScrollViewer x:Name="EpubScrollViewer"
+                                  Visibility="Collapsed"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  ViewChanged="EpubScrollViewer_ViewChanged">
+                        <StackPanel x:Name="EpubColumnContainer"
+                                    MaxWidth="740"
+                                    HorizontalAlignment="Center"
+                                    Padding="36,34,36,64"
+                                    Spacing="14">
+                            <StackPanel x:Name="EpubBlocksPanel" Spacing="14" />
+                            <Grid Margin="0,28,0,0" ColumnSpacing="12">
+                                <Button x:Name="EpubPrevChapterFooterBtn" HorizontalAlignment="Left" Padding="14,8" CornerRadius="6" Click="ReaderPrev_Click" />
+                                <Button x:Name="EpubNextChapterFooterBtn" HorizontalAlignment="Right" Style="{ThemeResource AccentButtonStyle}" Padding="14,8" CornerRadius="6" Click="ReaderNext_Click" />
+                            </Grid>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 2. Native PDF Reader Canvas -->
+                    <Grid x:Name="PdfReaderContainer" Visibility="Collapsed">
+                        <ScrollViewer x:Name="PdfScrollViewer"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Auto"
+                                      ViewChanged="PdfScrollViewer_ViewChanged"
+                                      PointerWheelChanged="VisualReader_PointerWheelChanged">
+                            <StackPanel x:Name="PdfPagesHost"
+                                        Orientation="Horizontal"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Spacing="16"
+                                        Padding="24,20" />
+                        </ScrollViewer>
+                        <Border x:Name="PdfTintOverlay"
+                                Visibility="Collapsed"
+                                IsHitTestVisible="False" />
+                    </Grid>
+
+                    <!-- 3. Native CBZ / Manga Reader Canvas -->
+                    <Grid x:Name="MangaReaderContainer"
+                          Visibility="Collapsed"
+                          PointerPressed="MangaReaderContainer_PointerPressed">
+                        <ScrollViewer x:Name="MangaScrollViewer"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Auto"
+                                      ViewChanged="MangaScrollViewer_ViewChanged"
+                                      PointerWheelChanged="VisualReader_PointerWheelChanged">
+                            <StackPanel x:Name="MangaPagesHost"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Spacing="8"
+                                        Padding="16" />
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
+
+                <!-- Right Side Drawer (TOC / Search / Bookmarks / Highlights) -->
+                <Border x:Name="ReaderDrawerBorder"
+                        Grid.Column="1"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        BorderThickness="1,0,0,0">
+                    <Grid Padding="14,12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
+                            <TextBlock x:Name="ReaderDrawerTitleText" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
+                                <Button x:Name="ReaderExportNotesBtn" Visibility="Collapsed" Width="28" Height="28" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="ReaderExportNotesBtn_Click">
+                                    <FontIcon Glyph="&#xEDE1;" FontSize="12" />
+                                </Button>
+                                <Button HorizontalAlignment="Right" Width="28" Height="28" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="CloseReaderDrawer_Click">
+                                    <FontIcon Glyph="&#xE711;" FontSize="11" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                        <AutoSuggestBox x:Name="BookSearchInput"
+                                        Grid.Row="1"
+                                        Visibility="Collapsed"
+                                        Margin="0,0,0,10"
+                                        QueryIcon="Find"
+                                        QuerySubmitted="BookSearchInput_QuerySubmitted" />
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="ReaderDrawerListPanel" Spacing="4" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Reader Bottom Navigation & Progress Bar (Translucent) -->
+            <Grid x:Name="ReaderBottomBar"
+                  Grid.Row="2"
+                  Padding="16,0"
+                  ColumnSpacing="12"
+                  Background="Transparent"
+                  BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                  BorderThickness="0,1,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="ReaderPrevBtn" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="ReaderPrev_Click">
+                        <FontIcon Glyph="&#xE76B;" FontSize="12.5" />
+                    </Button>
+                    <Button x:Name="ReaderNextBtn" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="ReaderNext_Click">
+                        <FontIcon Glyph="&#xE76C;" FontSize="12.5" />
+                    </Button>
+                </StackPanel>
+
+                <Slider x:Name="ReaderProgressSlider"
+                        Grid.Column="1"
+                        Minimum="0"
+                        Maximum="1"
+                        Value="0"
+                        VerticalAlignment="Center"
+                        ValueChanged="ReaderProgressSlider_ValueChanged" />
+
+                <StackPanel x:Name="ReaderZoomPanel"
+                            Grid.Column="2"
+                            Visibility="Collapsed"
+                            Orientation="Horizontal"
+                            Spacing="4"
+                            VerticalAlignment="Center">
+                    <Button Width="28" Height="28" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="ReaderZoomOut_Click">
+                        <FontIcon Glyph="&#xE71F;" FontSize="11.5" />
+                    </Button>
+                    <Button x:Name="ReaderZoomResetBtn" Height="26" Padding="6,0" CornerRadius="5" Background="Transparent" BorderThickness="0" Click="ReaderZoomReset_Click">
+                        <TextBlock x:Name="ReaderZoomText" Text="100%" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" MinWidth="36" TextAlignment="Center" />
+                    </Button>
+                    <Button Width="28" Height="28" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="ReaderZoomIn_Click">
+                        <FontIcon Glyph="&#xE8A3;" FontSize="11.5" />
+                    </Button>
+                </StackPanel>
+
+                <Button x:Name="ReaderGoToBtn"
+                        Grid.Column="3"
+                        Height="28"
+                        Padding="8,0"
+                        CornerRadius="6"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        VerticalAlignment="Center"
+                        Click="ReaderGoToBtn_Click">
+                    <TextBlock x:Name="ReaderPositionText"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               MinWidth="106"
+                               TextAlignment="Right" />
+                </Button>
+            </Grid>
+        </Grid>
+
+        <!-- Toast InfoBar -->
+        <InfoBar x:Name="ToastBar"
+                 IsOpen="False"
+                 IsClosable="True"
+                 Severity="Informational"
+                 HorizontalAlignment="Center"
+                 VerticalAlignment="Bottom"
+                 Margin="0,0,0,22"
+                 MaxWidth="520"
+                 Canvas.ZIndex="100" />
+    </Grid>
+</Window>

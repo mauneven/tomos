@@ -1,0 +1,30 @@
+# Build outputs
+/core/target
+/app/bin
+/app/obj
+/app/AppPackages
+/tests/bin
+/tests/obj
+*.msixupload
+*.msix
+*.appxsym
+*.user
+*.suo
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini
+
+# Store packaging, generated localized screenshot batches, and local publishing prompts
+/app/AppPackages/
+/app/Assets/Screenshots/
+*.msix
+*.msixupload
+*.msixbundle
+*.appx
+*.appxbundle
+*.appxsym
+*.pfx
+*.cer
+*.pdb
+STORE_SUBMISSION_MASTER.md
