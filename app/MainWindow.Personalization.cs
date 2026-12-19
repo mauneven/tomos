@@ -38,6 +38,26 @@ public sealed partial class MainWindow
     private bool _supporterModalOpen;
 
     private static readonly SolidColorBrush BrushTransparent = new(Colors.Transparent);
+    private static readonly SolidColorBrush BrushOledSolid = new(Color.FromArgb(255, 0, 0, 0));
+    private static readonly SolidColorBrush BrushOledTranslucent = new(Color.FromArgb(204, 0, 0, 0));
+    private static readonly SolidColorBrush BrushPdfWarmTint = new(Color.FromArgb(52, 232, 198, 134));
+    private static readonly SolidColorBrush BrushPdfDimTint = new(Color.FromArgb(95, 12, 14, 22));
+
+    private SolidColorBrush? _cachedAccentTextLight;
+    private SolidColorBrush? _cachedAccentTextDark;
+    private Color _cachedAccentTextSourceColor;
+
+    private string? _cachedPaperBrushKey;
+    private SolidColorBrush? _cachedPaperFg;
+    private SolidColorBrush? _cachedPaperSec;
+    private SolidColorBrush? _cachedPaperQuoteBg;
+    private SolidColorBrush? _cachedPaperHr;
+    private SolidColorBrush? _cachedPaperSolidBg;
+    private SolidColorBrush? _cachedPaperWashBg;
+    private SolidColorBrush? _cachedPaperBarBg;
+    private SolidColorBrush? _cachedPaperDrawerBg;
+    private string? _cachedReaderFontName;
+    private FontFamily? _cachedReaderFontFamily;
 
     private sealed record UiThemePalette(
         bool IsDark,
@@ -191,27 +211,63 @@ public sealed partial class MainWindow
         return IsReaderDarkTheme ? GetDarkUiPalette() : GetLightUiPalette();
     }
 
-    private Brush GetAccentBrush() => _activeAccentBrush ?? new SolidColorBrush(_cachedAccentColor);
+    private Brush GetAccentBrush() => _activeAccentBrush ?? (_activeAccentBrush = new SolidColorBrush(_cachedAccentColor));
 
     private SolidColorBrush GetAccentTextBrush(bool isDark)
     {
         var c = _cachedAccentColor;
-        double luma = (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
-        if (!isDark && luma > 0.56)
+        if (_cachedAccentTextLight is null || _cachedAccentTextDark is null || _cachedAccentTextSourceColor != c)
         {
-            return new SolidColorBrush(Color.FromArgb(255,
-                (byte)Math.Round(c.R * 0.72),
-                (byte)Math.Round(c.G * 0.72),
-                (byte)Math.Round(c.B * 0.72)));
+            _cachedAccentTextSourceColor = c;
+            double luma = (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
+            _cachedAccentTextLight = luma > 0.56
+                ? new SolidColorBrush(Color.FromArgb(255,
+                    (byte)Math.Round(c.R * 0.72),
+                    (byte)Math.Round(c.G * 0.72),
+                    (byte)Math.Round(c.B * 0.72)))
+                : new SolidColorBrush(c);
+            _cachedAccentTextDark = luma < 0.28
+                ? new SolidColorBrush(Color.FromArgb(255,
+                    (byte)Math.Min(255, c.R + 68),
+                    (byte)Math.Min(255, c.G + 68),
+                    (byte)Math.Min(255, c.B + 68)))
+                : new SolidColorBrush(c);
         }
-        if (isDark && luma < 0.28)
+        return isDark ? _cachedAccentTextDark : _cachedAccentTextLight;
+    }
+
+    private FontFamily GetCachedReaderFontFamily()
+    {
+        if (_cachedReaderFontFamily is not null && _cachedReaderFontName == _settings.FontFamily)
+            return _cachedReaderFontFamily;
+        _cachedReaderFontName = _settings.FontFamily;
+        _cachedReaderFontFamily = string.Equals(_settings.FontFamily, "Georgia", StringComparison.OrdinalIgnoreCase)
+            ? GeorgiaFontFamily
+            : new FontFamily(_settings.FontFamily);
+        return _cachedReaderFontFamily;
+    }
+
+    private void EnsurePaperBrushes(PaperPalette p, bool isAcrylic)
+    {
+        string key = $"{_settings.PaperTheme}|{p.Theme}|{isAcrylic}";
+        if (_cachedPaperBrushKey == key && _cachedPaperFg is not null) return;
+        _cachedPaperBrushKey = key;
+
+        _cachedPaperFg = new SolidColorBrush(p.Foreground);
+        _cachedPaperSec = new SolidColorBrush(p.Secondary);
+        _cachedPaperQuoteBg = new SolidColorBrush(p.QuoteBg);
+        _cachedPaperHr = new SolidColorBrush(Color.FromArgb(64, p.Secondary.R, p.Secondary.G, p.Secondary.B));
+        _cachedPaperSolidBg = new SolidColorBrush(p.Background);
+
+        byte washAlpha = _settings.PaperTheme switch
         {
-            return new SolidColorBrush(Color.FromArgb(255,
-                (byte)Math.Min(255, c.R + 68),
-                (byte)Math.Min(255, c.G + 68),
-                (byte)Math.Min(255, c.B + 68)));
-        }
-        return new SolidColorBrush(c);
+            "oled" => isAcrylic ? (byte)204 : (byte)222,
+            "nordic" => isAcrylic ? (byte)206 : (byte)224,
+            _ => isAcrylic ? (byte)192 : (byte)214
+        };
+        _cachedPaperWashBg = new SolidColorBrush(Color.FromArgb(washAlpha, p.Background.R, p.Background.G, p.Background.B));
+        _cachedPaperBarBg = new SolidColorBrush(Color.FromArgb((byte)Math.Min(255, washAlpha + 14), p.Background.R, p.Background.G, p.Background.B));
+        _cachedPaperDrawerBg = new SolidColorBrush(Color.FromArgb(244, p.QuoteBg.R, p.QuoteBg.G, p.QuoteBg.B));
     }
 
     private void SyncTitleBarColors(AppWindow appWin, bool isDark)
@@ -332,7 +388,7 @@ public sealed partial class MainWindow
 
     private void InitPersonalization()
     {
-        _settingsRaw = SettingsStore.Load();
+        _settingsRaw = App.ConsumePrefetchedSettings();
         _settings = _settingsRaw.Effective(_supporterStore.IsSupporter);
         L10n.SetLanguage(_settings.Language);
 
@@ -378,7 +434,7 @@ public sealed partial class MainWindow
             });
         };
 
-        // Defer StoreContext COM activation until after first frame paints and library loads
+        // Defer StoreContext COM activation until after first frame paints, before post-startup trim
         _ = Task.Run(async () =>
         {
             await Task.Delay(1200);
@@ -465,6 +521,28 @@ public sealed partial class MainWindow
         }
     }
 
+    private void ApplyContinueHeroTheme(UiThemePalette ui, bool isDark)
+    {
+        if (ContinueHeroCard is null) return;
+        ContinueHeroCard.Background = ui.CardBg;
+        ContinueHeroCard.BorderBrush = ui.CardBorder;
+        ContinueCoverBorder.Background = ui.SubtleBg;
+        ContinueCoverBorder.BorderBrush = ui.CardBorder;
+        ContinueSectionLabel.Foreground = GetAccentTextBrush(isDark);
+        ContinueTitleText.Foreground = ui.TextPrimary;
+        ContinueAuthorText.Foreground = ui.TextSecondary;
+        ContinueMetaText.Foreground = ui.TextSecondary;
+    }
+
+    private void ApplyEmptyStateTheme(UiThemePalette ui)
+    {
+        if (EmptyLibraryState is null) return;
+        EmptyLibraryState.Background = ui.CardBg;
+        EmptyLibraryState.BorderBrush = ui.CardBorder;
+        EmptyLibraryTitle.Foreground = ui.TextPrimary;
+        EmptyLibraryDesc.Foreground = ui.TextSecondary;
+    }
+
     private void ApplyThemeSurfaceBrushes(UiThemePalette ui, bool isDark)
     {
         TitleBarAppNameText.Foreground = ui.TextPrimary;
@@ -480,14 +558,7 @@ public sealed partial class MainWindow
         MainWorkspaceBorder.BorderBrush = ui.CardBorder;
         LibraryToolbarGrid.BorderBrush = ui.Divider;
 
-        ContinueHeroCard.Background = ui.CardBg;
-        ContinueHeroCard.BorderBrush = ui.CardBorder;
-        ContinueCoverBorder.Background = ui.SubtleBg;
-        ContinueCoverBorder.BorderBrush = ui.CardBorder;
-        ContinueSectionLabel.Foreground = GetAccentTextBrush(isDark);
-        ContinueTitleText.Foreground = ui.TextPrimary;
-        ContinueAuthorText.Foreground = ui.TextSecondary;
-        ContinueMetaText.Foreground = ui.TextSecondary;
+        ApplyContinueHeroTheme(ui, isDark);
 
         SectionTitleText.Foreground = ui.TextPrimary;
         SectionCountText.Foreground = ui.TextSecondary;
@@ -497,10 +568,7 @@ public sealed partial class MainWindow
         ViewSwitcherBorder.Background = ui.SubtleBg;
         ViewSwitcherBorder.BorderBrush = ui.CardBorder;
 
-        EmptyLibraryState.Background = ui.CardBg;
-        EmptyLibraryState.BorderBrush = ui.CardBorder;
-        EmptyLibraryTitle.Foreground = ui.TextPrimary;
-        EmptyLibraryDesc.Foreground = ui.TextSecondary;
+        ApplyEmptyStateTheme(ui);
     }
 
     private void ApplyBackdropAndTheme()
@@ -534,9 +602,7 @@ public sealed partial class MainWindow
 
                 if (isOled)
                 {
-                    RootGrid.Background = new SolidColorBrush(mat == "solid"
-                        ? Color.FromArgb(255, 0, 0, 0)
-                        : Color.FromArgb(204, 0, 0, 0));
+                    RootGrid.Background = mat == "solid" ? BrushOledSolid : BrushOledTranslucent;
                     MainWorkspaceBorder.Background = mat == "solid" ? ui.WorkspaceBgSolid : ui.WorkspaceBgTranslucent;
                 }
                 else if (mat == "solid")
@@ -673,13 +739,14 @@ public sealed partial class MainWindow
     /// - When ReaderTranslucent is OFF: renders a clean 100% opaque editorial paper sheet.
     private void ApplyReaderPaperTheme()
     {
-        if (_isWindowClosed) return;
+        if (_isWindowClosed || ReaderOverlay is null) return;
 
         var p = ResolvePaperPalette();
         bool readerDark = p.Theme == ElementTheme.Dark;
         var readerUi = GetReaderUiPalette();
         bool translucent = _settings.ReaderTranslucent && _settings.BackdropMaterial != "solid";
         bool isAcrylic = _settings.BackdropMaterial == "acrylic";
+        EnsurePaperBrushes(p, isAcrylic);
 
         if (ReaderOverlay.RequestedTheme != p.Theme)
             ReaderOverlay.RequestedTheme = p.Theme;
@@ -697,64 +764,64 @@ public sealed partial class MainWindow
             else
             {
                 // Editorial paper / OLED mood with live desktop translucency
-                byte washAlpha = _settings.PaperTheme switch
-                {
-                    "oled" => isAcrylic ? (byte)204 : (byte)222,
-                    "nordic" => isAcrylic ? (byte)206 : (byte)224,
-                    _ => isAcrylic ? (byte)192 : (byte)214
-                };
-                var wash = new SolidColorBrush(Color.FromArgb(washAlpha, p.Background.R, p.Background.G, p.Background.B));
                 ReaderOverlay.Background = BrushTransparent;
-                ReaderSurfaceGrid.Background = wash;
-                ReaderTopBar.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Min(255, washAlpha + 14), p.Background.R, p.Background.G, p.Background.B));
-                ReaderBottomBar.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Min(255, washAlpha + 14), p.Background.R, p.Background.G, p.Background.B));
+                ReaderSurfaceGrid.Background = _cachedPaperWashBg!;
+                ReaderTopBar.Background = _cachedPaperBarBg!;
+                ReaderBottomBar.Background = _cachedPaperBarBg!;
             }
         }
         else
         {
             // Clean 100% solid opaque paper sheet
-            var solidBg = new SolidColorBrush(p.Background);
-            ReaderOverlay.Background = solidBg;
-            ReaderSurfaceGrid.Background = solidBg;
-            ReaderTopBar.Background = solidBg;
-            ReaderBottomBar.Background = solidBg;
+            ReaderOverlay.Background = _cachedPaperSolidBg!;
+            ReaderSurfaceGrid.Background = _cachedPaperSolidBg!;
+            ReaderTopBar.Background = _cachedPaperSolidBg!;
+            ReaderBottomBar.Background = _cachedPaperSolidBg!;
         }
 
         // Crisp paper-matched Reader chrome (bars, titles, counters, drawer)
-        var inkPrimary = new SolidColorBrush(p.Foreground);
-        var inkSecondary = new SolidColorBrush(p.Secondary);
         ReaderTopBar.BorderBrush = readerUi.Divider;
         ReaderBottomBar.BorderBrush = readerUi.Divider;
-        ReaderBookTitleText.Foreground = inkPrimary;
-        ReaderSubtitleText.Foreground = inkSecondary;
-        ReaderPositionText.Foreground = inkSecondary;
-        ReaderZoomText.Foreground = inkPrimary;
-        ReaderBackBtn.Foreground = inkPrimary;
-        ReaderDrawerTitleText.Foreground = readerUi.TextPrimary;
-        ReaderDrawerBorder.BorderBrush = readerUi.Divider;
-        ReaderDrawerBorder.Background = _settings.PaperTheme is "warm_paper" or "sepia" or "sage" or "nordic"
-            ? new SolidColorBrush(Color.FromArgb(244, p.QuoteBg.R, p.QuoteBg.G, p.QuoteBg.B))
-            : readerUi.DrawerBg;
+        ReaderBookTitleText.Foreground = _cachedPaperFg!;
+        ReaderSubtitleText.Foreground = _cachedPaperSec!;
+        ReaderPositionText.Foreground = _cachedPaperSec!;
+        ReaderZoomText.Foreground = _cachedPaperFg!;
+        ReaderBackBtn.Foreground = _cachedPaperFg!;
+
+        if (ReaderDrawerBorder is not null)
+        {
+            ReaderDrawerTitleText.Foreground = readerUi.TextPrimary;
+            ReaderDrawerBorder.BorderBrush = readerUi.Divider;
+            ReaderDrawerBorder.Background = _settings.PaperTheme is "warm_paper" or "sepia" or "sage" or "nordic"
+                ? _cachedPaperDrawerBg!
+                : readerUi.DrawerBg;
+        }
 
         if (_isReaderOpen)
             SyncTitleBarColors(AppWindow, readerDark);
 
-        EpubColumnContainer.MaxWidth = _settings.ColumnWidth;
-        EpubBlocksPanel.Spacing = _settings.ParagraphSpacing;
+        if (EpubScrollViewer is not null)
+        {
+            EpubColumnContainer.MaxWidth = _settings.ColumnWidth;
+            EpubBlocksPanel.Spacing = _settings.ParagraphSpacing;
+        }
 
-        if (_settings.PdfNightFilter == "warm")
+        if (PdfReaderContainer is not null)
         {
-            PdfTintOverlay.Background = new SolidColorBrush(Color.FromArgb(52, 232, 198, 134));
-            PdfTintOverlay.Visibility = Visibility.Visible;
-        }
-        else if (_settings.PdfNightFilter == "dim")
-        {
-            PdfTintOverlay.Background = new SolidColorBrush(Color.FromArgb(95, 12, 14, 22));
-            PdfTintOverlay.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            PdfTintOverlay.Visibility = Visibility.Collapsed;
+            if (_settings.PdfNightFilter == "warm")
+            {
+                PdfTintOverlay.Background = BrushPdfWarmTint;
+                PdfTintOverlay.Visibility = Visibility.Visible;
+            }
+            else if (_settings.PdfNightFilter == "dim")
+            {
+                PdfTintOverlay.Background = BrushPdfDimTint;
+                PdfTintOverlay.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                PdfTintOverlay.Visibility = Visibility.Collapsed;
+            }
         }
     }
 
@@ -812,7 +879,7 @@ public sealed partial class MainWindow
             var leftPanel = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
             leftPanel.Children.Add(new Image
             {
-                Source = new BitmapImage(new Uri("ms-appx:///Assets/Store/StoreLogo300x300.png")),
+                Source = GetCachedAssetLogo("ms-appx:///Assets/Store/StoreLogo300x300.png", 42),
                 Width = 42,
                 Height = 42,
                 HorizontalAlignment = HorizontalAlignment.Left
@@ -984,7 +1051,12 @@ public sealed partial class MainWindow
     private void RenderSettingsPage()
     {
         if (_isWindowClosed) return;
-        SettingsContentPanel.Children.Clear();
+        EnsureSettingsLoaded();
+        if (SettingsContentPanel.Children.Count > 0)
+        {
+            MemoryHelper.DetachImagesRecursive(SettingsContentPanel);
+            SettingsContentPanel.Children.Clear();
+        }
         bool unlocked = _supporterStore.IsSupporter;
         var accent = _cachedAccentColor;
         var ui = GetUiPalette();
@@ -1517,7 +1589,7 @@ public sealed partial class MainWindow
 
         var aboutLogo = new Image
         {
-            Source = new BitmapImage(new Uri("ms-appx:///Assets/Store/StoreLogo300x300.png")),
+            Source = GetCachedAssetLogo("ms-appx:///Assets/Store/StoreLogo300x300.png", 40),
             Width = 40,
             Height = 40,
             VerticalAlignment = VerticalAlignment.Center
@@ -1530,7 +1602,7 @@ public sealed partial class MainWindow
             Spacing = 3,
             Children =
             {
-                new TextBlock { Text = $"{L10n.Get("about_title")} v1.0.1", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = ui.TextPrimary },
+                new TextBlock { Text = $"{L10n.Get("about_title")} v1.0.2", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = ui.TextPrimary },
                 new TextBlock
                 {
                     Text = L10n.Get("about_desc"),

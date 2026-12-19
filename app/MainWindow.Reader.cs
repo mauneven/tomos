@@ -47,7 +47,98 @@ public sealed partial class MainWindow
     private int _pdfCoverGenRunning;
     private CancellationTokenSource? _scrollSaveCts;
     private CancellationTokenSource? _sliderJumpCts;
+    private CancellationTokenSource? _pdfPrefetchCts;
+    private readonly object _pdfPrefetchLock = new();
+    private int _prefetchedPdfPageIdx = -1;
+    private uint _prefetchedPdfRenderW;
+    private byte[]? _prefetchedPdfPngBytes;
     private readonly ConcurrentDictionary<(string BookId, int Chapter), ChapterContentDto> _epubChapterCache = new();
+
+    private static readonly SolidColorBrush BrushHlYellow = new(Color.FromArgb(72, 242, 196, 62));
+    private static readonly SolidColorBrush BrushHlMint = new(Color.FromArgb(64, 52, 199, 134));
+    private static readonly SolidColorBrush BrushHlSky = new(Color.FromArgb(64, 56, 158, 240));
+    private static readonly SolidColorBrush BrushHlRose = new(Color.FromArgb(64, 232, 86, 128));
+
+    private double GetWindowDpiScale()
+    {
+        uint dpi = 96;
+        try { dpi = GetDpiForWindow(_hwnd); } catch { }
+        return Math.Clamp(dpi / 96.0, 1.0, 2.5);
+    }
+
+    private void ClearPdfPrefetch()
+    {
+        _pdfPrefetchCts?.Cancel();
+        _pdfPrefetchCts?.Dispose();
+        _pdfPrefetchCts = null;
+        lock (_pdfPrefetchLock)
+        {
+            _prefetchedPdfPageIdx = -1;
+            _prefetchedPdfRenderW = 0;
+            _prefetchedPdfPngBytes = null;
+        }
+    }
+
+    private byte[]? TryTakePrefetchedPdfPage(int pageIdx, uint renderW)
+    {
+        lock (_pdfPrefetchLock)
+        {
+            if (_prefetchedPdfPageIdx == pageIdx && _prefetchedPdfRenderW == renderW && _prefetchedPdfPngBytes is not null)
+            {
+                var bytes = _prefetchedPdfPngBytes;
+                _prefetchedPdfPageIdx = -1;
+                _prefetchedPdfRenderW = 0;
+                _prefetchedPdfPngBytes = null;
+                return bytes;
+            }
+        }
+        return null;
+    }
+
+    private void PrefetchNextPdfPage(int nextPageIdx, uint renderW, long gen)
+    {
+        if (_activePdf is null || nextPageIdx < 0 || nextPageIdx >= (int)_activePdf.PageCount) return;
+        _pdfPrefetchCts?.Cancel();
+        _pdfPrefetchCts?.Dispose();
+        _pdfPrefetchCts = new CancellationTokenSource();
+        var token = _pdfPrefetchCts.Token;
+        var pdf = _activePdf;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(120, token);
+                if (token.IsCancellationRequested || _isWindowClosed || !_isReaderOpen || gen != _readerLoadGen) return;
+                using var page = pdf.GetPage((uint)nextPageIdx);
+                using var ms = new InMemoryRandomAccessStream();
+                await page.RenderToStreamAsync(ms, new PdfPageRenderOptions { DestinationWidth = renderW });
+                if (token.IsCancellationRequested || _isWindowClosed || !_isReaderOpen || gen != _readerLoadGen) return;
+                ms.Seek(0);
+                var len = (int)ms.Size;
+                if (len <= 0 || len > 16 * 1024 * 1024) return;
+                var buf = new byte[len];
+                using var net = ms.AsStreamForRead();
+                int read = 0;
+                while (read < len)
+                {
+                    int n = await net.ReadAsync(buf.AsMemory(read, len - read), token);
+                    if (n == 0) break;
+                    read += n;
+                }
+                if (read == len && !token.IsCancellationRequested && gen == _readerLoadGen)
+                {
+                    lock (_pdfPrefetchLock)
+                    {
+                        _prefetchedPdfPageIdx = nextPageIdx;
+                        _prefetchedPdfRenderW = renderW;
+                        _prefetchedPdfPngBytes = buf;
+                    }
+                }
+            }
+            catch { }
+        });
+    }
 
     private async Task OpenBookInReaderAsync(BookEntryDto book)
     {
@@ -62,6 +153,8 @@ public sealed partial class MainWindow
 
         // Always fetch freshest book record from _library in case progress updated
         var fresh = _library.Books.FirstOrDefault(b => b.Id == book.Id) ?? book;
+
+        EnsureReaderOverlayLoaded();
 
         _activeBook = fresh;
         _isReaderOpen = true;
@@ -81,20 +174,24 @@ public sealed partial class MainWindow
 
         ReaderBookTitleText.Text = fresh.Title;
         ReaderSubtitleText.Text = fresh.Author;
-        ReaderOverlay.Visibility = Visibility.Visible;
+        ReaderOverlay!.Visibility = Visibility.Visible;
         LibraryShellGrid.Visibility = Visibility.Collapsed;
         SetTitleBar(ReaderDragRegion);
-
-        ApplyReaderPaperTheme();
-        SetReaderDrawer("none");
 
         bool isEpub = fresh.Format == "epub";
         bool isPdf = fresh.Format == "pdf";
         bool isCbz = fresh.Format == "cbz";
 
-        EpubScrollViewer.Visibility = isEpub ? Visibility.Visible : Visibility.Collapsed;
-        PdfReaderContainer.Visibility = isPdf ? Visibility.Visible : Visibility.Collapsed;
-        MangaReaderContainer.Visibility = isCbz ? Visibility.Visible : Visibility.Collapsed;
+        if (isEpub) EnsureEpubCanvasLoaded();
+        else if (isPdf) EnsurePdfCanvasLoaded();
+        else if (isCbz) EnsureMangaCanvasLoaded();
+
+        ApplyReaderPaperTheme();
+        SetReaderDrawer("none");
+
+        if (EpubScrollViewer is not null) EpubScrollViewer.Visibility = isEpub ? Visibility.Visible : Visibility.Collapsed;
+        if (PdfReaderContainer is not null) PdfReaderContainer.Visibility = isPdf ? Visibility.Visible : Visibility.Collapsed;
+        if (MangaReaderContainer is not null) MangaReaderContainer.Visibility = isCbz ? Visibility.Visible : Visibility.Collapsed;
         ReaderZoomPanel.Visibility = (isPdf || isCbz) ? Visibility.Visible : Visibility.Collapsed;
         ReaderTocBtn.Visibility = isEpub ? Visibility.Visible : Visibility.Collapsed;
         ReaderSearchBtn.Visibility = isEpub ? Visibility.Visible : Visibility.Collapsed;
@@ -224,17 +321,36 @@ public sealed partial class MainWindow
     {
         _scrollSaveCts?.Cancel();
         _sliderJumpCts?.Cancel();
+        ClearPdfPrefetch();
         _isReaderContentReady = false;
         _activePdf = null;
         _activeChapter = null;
         _epubChapterCache.Clear();
         ClearReaderImageCache();
-        PdfPagesHost.Children.Clear();
-        MangaPagesHost.Children.Clear();
-        EpubBlocksPanel.Children.Clear();
+        CoreBridge.ReleaseReaderCaches();
+
+        if (PdfReaderContainer is not null && PdfPagesHost.Children.Count > 0)
+        {
+            MemoryHelper.DetachImagesRecursive(PdfPagesHost);
+            PdfPagesHost.Children.Clear();
+        }
+        if (MangaReaderContainer is not null && MangaPagesHost.Children.Count > 0)
+        {
+            MemoryHelper.DetachImagesRecursive(MangaPagesHost);
+            MangaPagesHost.Children.Clear();
+        }
+        if (EpubScrollViewer is not null && EpubBlocksPanel.Children.Count > 0)
+        {
+            MemoryHelper.DetachImagesRecursive(EpubBlocksPanel);
+            EpubBlocksPanel.Children.Clear();
+        }
+        if (ReaderDrawerBorder is not null && ReaderDrawerListPanel.Children.Count > 0)
+        {
+            ReaderDrawerListPanel.Children.Clear();
+        }
     }
 
-    private async void ReaderBackBtn_Click(object sender, RoutedEventArgs e)
+    internal async void ReaderBackBtn_Click(object sender, RoutedEventArgs e)
     {
         await CloseReaderAsync();
     }
@@ -248,7 +364,8 @@ public sealed partial class MainWindow
 
         _isReaderOpen = false;
         _activeBook = null;
-        ReaderOverlay.Visibility = Visibility.Collapsed;
+        if (ReaderOverlay is not null)
+            ReaderOverlay.Visibility = Visibility.Collapsed;
         LibraryShellGrid.Visibility = Visibility.Visible;
         SetTitleBar(TitleBarDragRegion);
         SyncTitleBarColors(AppWindow, IsAppDarkTheme);
@@ -419,7 +536,7 @@ public sealed partial class MainWindow
         ReaderPrevBtn.IsEnabled = _currentUnit > 0;
         ReaderNextBtn.IsEnabled = _currentUnit < safeTotal - 1;
 
-        if (_activeBook.Format == "epub")
+        if (_activeBook.Format == "epub" && EpubScrollViewer is not null)
         {
             EpubPrevChapterFooterBtn.Content = $"← {L10n.Get("prev")}";
             EpubNextChapterFooterBtn.Content = $"{L10n.Get("next")} →";
@@ -430,8 +547,18 @@ public sealed partial class MainWindow
 
     // ==================== 1. NATIVE EPUB READER ====================
 
+    private void PruneEpubChapterCache(string bookId, int currentChapter)
+    {
+        foreach (var k in _epubChapterCache.Keys)
+        {
+            if (k.BookId != bookId || Math.Abs(k.Chapter - currentChapter) > 1)
+                _epubChapterCache.TryRemove(k, out _);
+        }
+    }
+
     private void PrefetchAdjacentEpubChapters(string bookId, string filePath, int chapterIndex, int totalChapters)
     {
+        PruneEpubChapterCache(bookId, chapterIndex);
         int[] targets = { chapterIndex + 1, chapterIndex - 1 };
         foreach (int t in targets)
         {
@@ -442,9 +569,8 @@ public sealed partial class MainWindow
             {
                 if (_isWindowClosed || !_isReaderOpen) return;
                 var (ch, _) = await CoreBridge.GetEpubChapterAsync(bookId, filePath, t);
-                if (ch is not null && !_isWindowClosed && _isReaderOpen && _activeBook?.Id == bookId)
+                if (ch is not null && !_isWindowClosed && _isReaderOpen && _activeBook?.Id == bookId && Math.Abs(t - _currentUnit) <= 1)
                 {
-                    if (_epubChapterCache.Count >= 6) _epubChapterCache.Clear();
                     _epubChapterCache[key] = ch;
                 }
             });
@@ -454,6 +580,7 @@ public sealed partial class MainWindow
     private async Task LoadEpubChapterAsync(int chapterIndex, int? scrollToParagraph = null, double? restoreScrollRatio = null)
     {
         if (_activeBook is null) return;
+        EnsureEpubCanvasLoaded();
         long gen = ++_readerLoadGen;
         var cacheKey = (_activeBook.Id, chapterIndex);
         bool cached = _epubChapterCache.TryGetValue(cacheKey, out var chapter);
@@ -472,7 +599,7 @@ public sealed partial class MainWindow
                 (chapter, err) = await CoreBridge.GetEpubChapterAsync(_activeBook.Id, _activeBook.FilePath, chapterIndex);
                 if (chapter is not null)
                 {
-                    if (_epubChapterCache.Count >= 6) _epubChapterCache.Clear();
+                    PruneEpubChapterCache(_activeBook.Id, chapterIndex);
                     _epubChapterCache[cacheKey] = chapter;
                 }
             }
@@ -507,13 +634,22 @@ public sealed partial class MainWindow
 
     private void RenderEpubChapterBlocks(ChapterContentDto chapter, int? scrollToParagraph = null, double? restoreScrollRatio = null)
     {
-        EpubBlocksPanel.Children.Clear();
+        if (EpubScrollViewer is null) return;
+        if (EpubBlocksPanel.Children.Count > 0)
+        {
+            MemoryHelper.DetachImagesRecursive(EpubBlocksPanel);
+            EpubBlocksPanel.Children.Clear();
+        }
         var palette = ResolvePaperPalette();
-        var fgBrush = new SolidColorBrush(palette.Foreground);
-        var secBrush = new SolidColorBrush(palette.Secondary);
-        var quoteBg = new SolidColorBrush(palette.QuoteBg);
-        var fontFamily = new FontFamily(_settings.FontFamily);
+        EnsurePaperBrushes(palette, _settings.BackdropMaterial == "acrylic");
+        var fgBrush = _cachedPaperFg!;
+        var secBrush = _cachedPaperSec!;
+        var quoteBg = _cachedPaperQuoteBg!;
+        var hrBrush = _cachedPaperHr!;
+        var accentBrush = GetAccentBrush();
+        var fontFamily = GetCachedReaderFontFamily();
         var align = _settings.TextAlignment == "justify" ? TextAlignment.Justify : TextAlignment.Left;
+        int maxInlineImgW = (int)Math.Clamp(_settings.ColumnWidth, 420, 960);
 
         // Index highlights for this chapter safely (avoid duplicate-key exceptions on overlapping data)
         var chapterHighlights = new Dictionary<int, HighlightDto>();
@@ -537,7 +673,7 @@ public sealed partial class MainWindow
                 {
                     Height = 1,
                     Margin = new Thickness(40, 12, 40, 12),
-                    Background = new SolidColorBrush(Color.FromArgb(64, palette.Secondary.R, palette.Secondary.G, palette.Secondary.B))
+                    Background = hrBrush
                 });
                 continue;
             }
@@ -546,7 +682,7 @@ public sealed partial class MainWindow
             {
                 var img = new Image
                 {
-                    Source = LoadBoundedImage(block.ImagePath, 960, isReaderImage: true),
+                    Source = LoadBoundedImage(block.ImagePath, maxInlineImgW, isReaderImage: true),
                     Stretch = Stretch.Uniform,
                     MaxHeight = 560,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -568,7 +704,7 @@ public sealed partial class MainWindow
             var tb = new TextBlock
             {
                 Text = block.Text,
-                FontFamily = block.Kind == "code" ? new FontFamily("Cascadia Mono") : fontFamily,
+                FontFamily = block.Kind == "code" ? MonoFontFamily : fontFamily,
                 FontSize = fontSize,
                 FontWeight = block.Kind is "h1" or "h2" or "h3" ? FontWeights.Bold : FontWeights.Normal,
                 FontStyle = block.Kind == "quote" ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal,
@@ -585,7 +721,7 @@ public sealed partial class MainWindow
                 wrapper = new Border
                 {
                     Background = quoteBg,
-                    BorderBrush = GetAccentBrush(),
+                    BorderBrush = accentBrush,
                     BorderThickness = new Thickness(3, 0, 0, 0),
                     CornerRadius = new CornerRadius(6),
                     Padding = new Thickness(16, 12, 16, 12),
@@ -619,32 +755,10 @@ public sealed partial class MainWindow
                     ToolTipService.SetToolTip(wrapper, $"📝 {hl.Note}");
             }
 
-            // Right-click OR double-tap any paragraph to highlight, copy quote, or attach a note!
-            var pMenu = new MenuFlyout();
-            var hlItem = new MenuFlyoutItem
-            {
-                Text = L10n.Get("highlight_paragraph"),
-                Icon = new FontIcon { Glyph = "\uE7E6" }
-            };
-            hlItem.Click += async (_, _) => await OpenHighlightDialogAsync(block);
-            pMenu.Items.Add(hlItem);
-
-            var copyItem = new MenuFlyoutItem
-            {
-                Text = L10n.Get("copy_text"),
-                Icon = new FontIcon { Glyph = "\uE8C8" }
-            };
-            copyItem.Click += (_, _) =>
-            {
-                var dp = new DataPackage();
-                dp.SetText(block.Text);
-                Clipboard.SetContent(dp);
-                ShowToast(L10n.Get("copied_toast"), InfoBarSeverity.Success, 1600);
-            };
-            pMenu.Items.Add(copyItem);
-
-            wrapper.ContextFlyout = pMenu;
-            wrapper.DoubleTapped += async (_, _) => await OpenHighlightDialogAsync(block);
+            // Lazy right-click context menu & double-tap handler (zero eager MenuFlyout allocations per paragraph!)
+            wrapper.Tag = block;
+            wrapper.ContextRequested += ParagraphBlock_ContextRequested;
+            wrapper.DoubleTapped += ParagraphBlock_DoubleTapped;
 
             EpubBlocksPanel.Children.Add(wrapper);
             if (scrollToParagraph.HasValue && block.ParagraphIndex == scrollToParagraph.Value)
@@ -680,12 +794,51 @@ public sealed partial class MainWindow
         }
     }
 
+    private void ParagraphBlock_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not ChapterBlockDto block) return;
+        var pMenu = new MenuFlyout();
+        var hlItem = new MenuFlyoutItem
+        {
+            Text = L10n.Get("highlight_paragraph"),
+            Icon = new FontIcon { Glyph = "\uE7E6" }
+        };
+        hlItem.Click += async (_, _) => await OpenHighlightDialogAsync(block);
+        pMenu.Items.Add(hlItem);
+
+        var copyItem = new MenuFlyoutItem
+        {
+            Text = L10n.Get("copy_text"),
+            Icon = new FontIcon { Glyph = "\uE8C8" }
+        };
+        copyItem.Click += (_, _) =>
+        {
+            var dp = new DataPackage();
+            dp.SetText(block.Text);
+            Clipboard.SetContent(dp);
+            ShowToast(L10n.Get("copied_toast"), InfoBarSeverity.Success, 1600);
+        };
+        pMenu.Items.Add(copyItem);
+
+        if (args.TryGetPosition(fe, out var pt))
+            pMenu.ShowAt(fe, pt);
+        else
+            pMenu.ShowAt(fe);
+        args.Handled = true;
+    }
+
+    private async void ParagraphBlock_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is ChapterBlockDto block)
+            await OpenHighlightDialogAsync(block);
+    }
+
     private static SolidColorBrush GetHighlightTintBrush(string color) => color switch
     {
-        "mint" => new SolidColorBrush(Color.FromArgb(64, 52, 199, 134)),
-        "sky"  => new SolidColorBrush(Color.FromArgb(64, 56, 158, 240)),
-        "rose" => new SolidColorBrush(Color.FromArgb(64, 232, 86, 128)),
-        _      => new SolidColorBrush(Color.FromArgb(72, 242, 196, 62))
+        "mint" => BrushHlMint,
+        "sky"  => BrushHlSky,
+        "rose" => BrushHlRose,
+        _      => BrushHlYellow
     };
 
     private async Task OpenHighlightDialogAsync(ChapterBlockDto block)
@@ -792,7 +945,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private void EpubScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    internal void EpubScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
     {
         if (!_isReaderOpen || _isRestoringScroll || _activeBook?.Format != "epub") return;
         CaptureCurrentScrollMetrics();
@@ -800,7 +953,7 @@ public sealed partial class MainWindow
         ScheduleDebouncedScrollSave();
     }
 
-    private void PdfScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    internal void PdfScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
     {
         if (!_isReaderOpen || _isRestoringScroll || _activeBook?.Format != "pdf") return;
         CaptureCurrentScrollMetrics();
@@ -808,7 +961,7 @@ public sealed partial class MainWindow
         ScheduleDebouncedScrollSave();
     }
 
-    private void MangaScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    internal void MangaScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
     {
         if (!_isReaderOpen || _isRestoringScroll || _activeBook?.Format != "cbz") return;
         CaptureCurrentScrollMetrics();
@@ -821,18 +974,26 @@ public sealed partial class MainWindow
     private async Task RenderPdfViewAsync(double? restoreScrollRatio = null)
     {
         if (_activePdf is null || _activeBook is null) return;
+        EnsurePdfCanvasLoaded();
         long gen = ++_readerLoadGen;
         SyncReaderNavigationChrome();
         ReaderSubtitleText.Text = $"{L10n.Get("page")} {_currentUnit + 1} / {_totalUnits}";
-        PdfPagesHost.Children.Clear();
+        if (PdfPagesHost.Children.Count > 0)
+        {
+            MemoryHelper.DetachImagesRecursive(PdfPagesHost);
+            PdfPagesHost.Children.Clear();
+        }
 
         bool spread = _settings.PdfViewMode == "spread" && _currentUnit + 1 < _totalUnits;
         int pagesToRender = spread ? 2 : 1;
 
         double viewportW = Math.Max(600.0, ReaderSurfaceGrid.ActualWidth - 64.0);
         double viewportH = Math.Max(460.0, ReaderSurfaceGrid.ActualHeight - 48.0);
-        double targetH = Math.Clamp(viewportH * _readerZoom, 360.0, 2600.0);
+        double targetH = Math.Clamp(viewportH * _readerZoom, 360.0, 2400.0);
         double maxPageW = spread ? (viewportW - 24.0) / 2.0 * _readerZoom : viewportW * _readerZoom;
+        double dpiScale = GetWindowDpiScale();
+        var cardBorderBrush = GetReaderUiPalette().CardBorder;
+        uint lastRenderW = 0;
 
         for (int i = 0; i < pagesToRender; i++)
         {
@@ -850,9 +1011,22 @@ public sealed partial class MainWindow
                 drawH = drawW / aspect;
             }
 
-            uint renderW = (uint)Math.Clamp(Math.Round(drawW * 1.5), 400, 2800);
+            uint renderW = (uint)Math.Clamp(Math.Round(drawW * dpiScale), 400, 2400);
+            lastRenderW = renderW;
+            var prefetched = TryTakePrefetchedPdfPage((int)pageIdx, renderW);
             using var ms = new InMemoryRandomAccessStream();
-            await page.RenderToStreamAsync(ms, new PdfPageRenderOptions { DestinationWidth = renderW });
+            if (prefetched is not null)
+            {
+                using (var outStream = ms.AsStreamForWrite())
+                {
+                    await outStream.WriteAsync(prefetched);
+                    await outStream.FlushAsync();
+                }
+            }
+            else
+            {
+                await page.RenderToStreamAsync(ms, new PdfPageRenderOptions { DestinationWidth = renderW });
+            }
             if (gen != _readerLoadGen) return;
 
             ms.Seek(0);
@@ -866,8 +1040,8 @@ public sealed partial class MainWindow
             var card = new Border
             {
                 CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(Colors.White),
-                BorderBrush = GetReaderUiPalette().CardBorder,
+                Background = BrushWhite,
+                BorderBrush = cardBorderBrush,
                 BorderThickness = new Thickness(1),
                 Child = new Image
                 {
@@ -878,6 +1052,13 @@ public sealed partial class MainWindow
                 }
             };
             PdfPagesHost.Children.Add(card);
+        }
+
+        if (lastRenderW > 0)
+        {
+            int nextIdx = _currentUnit + pagesToRender;
+            if (nextIdx < _totalUnits)
+                PrefetchNextPdfPage(nextIdx, lastRenderW, gen);
         }
 
         if (restoreScrollRatio.HasValue && restoreScrollRatio.Value > 0.001)
@@ -900,8 +1081,13 @@ public sealed partial class MainWindow
     private async Task RenderMangaViewAsync(double? restoreScrollRatio = null)
     {
         if (_activeBook is null) return;
+        EnsureMangaCanvasLoaded();
         long gen = ++_readerLoadGen;
-        MangaPagesHost.Children.Clear();
+        if (MangaPagesHost.Children.Count > 0)
+        {
+            MemoryHelper.DetachImagesRecursive(MangaPagesHost);
+            MangaPagesHost.Children.Clear();
+        }
 
         if (_settings.MangaViewMode == "webtoon")
         {
@@ -909,6 +1095,8 @@ public sealed partial class MainWindow
             MangaPagesHost.Spacing = 6;
             // Render a smooth 5-page strip around current page for Webtoon scroll
             int count = _totalUnits > 0 ? Math.Min(5, _totalUnits - _currentUnit) : 1;
+            double w = Math.Clamp(Math.Min(ReaderSurfaceGrid.ActualWidth - 48.0, 920.0) * _readerZoom, 320.0, 1600.0);
+            int decodeW = (int)Math.Clamp(Math.Ceiling(w), 320, 1400);
             for (int i = 0; i < count; i++)
             {
                 var (info, err) = await CoreBridge.GetCbzPageAsync(_activeBook.Id, _activeBook.FilePath, _currentUnit + i);
@@ -919,10 +1107,9 @@ public sealed partial class MainWindow
                     break;
                 }
                 _totalUnits = info.TotalPages;
-                double w = Math.Clamp(Math.Min(ReaderSurfaceGrid.ActualWidth - 48.0, 920.0) * _readerZoom, 320.0, 2200.0);
                 MangaPagesHost.Children.Add(new Image
                 {
-                    Source = LoadBoundedImage(info.ImagePath, (int)Math.Round(w * 1.35), isReaderImage: true),
+                    Source = LoadBoundedImage(info.ImagePath, decodeW, isReaderImage: true),
                     Width = w,
                     Stretch = Stretch.Uniform
                 });
@@ -952,7 +1139,12 @@ public sealed partial class MainWindow
             }
 
             double availH = Math.Max(460.0, ReaderSurfaceGrid.ActualHeight - 40.0) * _readerZoom;
-            var ordered = new List<CbzPageInfoDto>();
+            double availW = Math.Max(420.0, ReaderSurfaceGrid.ActualWidth - 48.0) * _readerZoom;
+            int decodeW = spread
+                ? (int)Math.Clamp(Math.Ceiling(availW * 0.5), 360, 1100)
+                : (int)Math.Clamp(Math.Ceiling(Math.Min(availW, availH * 0.85)), 420, 1600);
+
+            var ordered = new List<CbzPageInfoDto>(2);
             if (p2 is not null && _settings.MangaRtl)
             {
                 // Authentic Japanese Manga RTL spread: current page on right, next page on left!
@@ -969,7 +1161,7 @@ public sealed partial class MainWindow
             {
                 MangaPagesHost.Children.Add(new Image
                 {
-                    Source = LoadBoundedImage(pg.ImagePath, (int)Math.Clamp(availH * 1.25, 600, 2200), isReaderImage: true),
+                    Source = LoadBoundedImage(pg.ImagePath, decodeW, isReaderImage: true),
                     Height = availH,
                     Stretch = Stretch.Uniform
                 });
@@ -1002,9 +1194,9 @@ public sealed partial class MainWindow
         SaveActiveReadingProgressSync();
     }
 
-    private async void MangaReaderContainer_PointerPressed(object sender, PointerRoutedEventArgs e)
+    internal async void MangaReaderContainer_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (!_isReaderOpen || _activeBook?.Format != "cbz" || _settings.MangaViewMode == "webtoon") return;
+        if (!_isReaderOpen || _activeBook?.Format != "cbz" || _settings.MangaViewMode == "webtoon" || MangaReaderContainer is null) return;
         var pt = e.GetCurrentPoint(MangaReaderContainer);
         if (!pt.Properties.IsLeftButtonPressed) return;
         double w = MangaReaderContainer.ActualWidth;
@@ -1047,10 +1239,10 @@ public sealed partial class MainWindow
             await RenderMangaViewAsync(restoreScrollRatio);
     }
 
-    private async void ReaderPrev_Click(object sender, RoutedEventArgs e) => await StepReaderAsync(-1);
-    private async void ReaderNext_Click(object sender, RoutedEventArgs e) => await StepReaderAsync(+1);
+    internal async void ReaderPrev_Click(object sender, RoutedEventArgs e) => await StepReaderAsync(-1);
+    internal async void ReaderNext_Click(object sender, RoutedEventArgs e) => await StepReaderAsync(+1);
 
-    private void ReaderProgressSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    internal void ReaderProgressSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (_suppressReaderSlider || !_isReaderOpen || _activeBook is null) return;
         int target = (int)Math.Round(e.NewValue);
@@ -1077,22 +1269,24 @@ public sealed partial class MainWindow
         });
     }
 
-    private async void ReaderZoomIn_Click(object sender, RoutedEventArgs e) => await AdjustZoomAsync(+0.15);
-    private async void ReaderZoomOut_Click(object sender, RoutedEventArgs e) => await AdjustZoomAsync(-0.15);
-    private async void ReaderZoomReset_Click(object sender, RoutedEventArgs e) => await SetZoomAsync(1.0);
+    internal async void ReaderZoomIn_Click(object sender, RoutedEventArgs e) => await AdjustZoomAsync(+0.15);
+    internal async void ReaderZoomOut_Click(object sender, RoutedEventArgs e) => await AdjustZoomAsync(-0.15);
+    internal async void ReaderZoomReset_Click(object sender, RoutedEventArgs e) => await SetZoomAsync(1.0);
 
     private async Task AdjustZoomAsync(double delta) => await SetZoomAsync(_readerZoom + delta);
 
     private async Task SetZoomAsync(double zoom)
     {
+        ClearPdfPrefetch();
         double savedRatio = _currentScrollRatio;
         _readerZoom = Math.Clamp(zoom, 0.5, 2.5);
-        ReaderZoomText.Text = $"{Math.Round(_readerZoom * 100)}%";
+        if (ReaderOverlay is not null)
+            ReaderZoomText.Text = $"{Math.Round(_readerZoom * 100)}%";
         if (_activeBook?.Format == "pdf") await RenderPdfViewAsync(savedRatio);
         else if (_activeBook?.Format == "cbz") await RenderMangaViewAsync(savedRatio);
     }
 
-    private async void ReaderGoToBtn_Click(object sender, RoutedEventArgs e) => await OpenGoToDialogAsync();
+    internal async void ReaderGoToBtn_Click(object sender, RoutedEventArgs e) => await OpenGoToDialogAsync();
 
     private async Task OpenGoToDialogAsync()
     {
@@ -1132,7 +1326,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void VisualReader_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    internal async void VisualReader_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
         if (!ctrl) return;
@@ -1141,7 +1335,7 @@ public sealed partial class MainWindow
         await AdjustZoomAsync(delta > 0 ? +0.12 : -0.12);
     }
 
-    private void ReaderDrawerToggle_Click(object sender, RoutedEventArgs e)
+    internal void ReaderDrawerToggle_Click(object sender, RoutedEventArgs e)
     {
         if (sender is ToggleButton btn && btn.Tag is string mode)
         {
@@ -1149,11 +1343,12 @@ public sealed partial class MainWindow
         }
     }
 
-    private void CloseReaderDrawer_Click(object sender, RoutedEventArgs e) => SetReaderDrawer("none");
+    internal void CloseReaderDrawer_Click(object sender, RoutedEventArgs e) => SetReaderDrawer("none");
 
     private void SetReaderDrawer(string mode)
     {
         _activeDrawerMode = mode;
+        if (ReaderOverlay is null) return;
         ReaderTocBtn.IsChecked = mode == "toc";
         ReaderSearchBtn.IsChecked = mode == "search";
         ReaderBookmarksBtn.IsChecked = mode == "bookmarks";
@@ -1161,14 +1356,24 @@ public sealed partial class MainWindow
 
         bool open = mode != "none";
         ReaderDrawerColumn.Width = open ? new GridLength(320) : new GridLength(0);
-        ReaderDrawerBorder.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        BookSearchInput.Visibility = mode == "search" ? Visibility.Visible : Visibility.Collapsed;
-        ReaderExportNotesBtn.Visibility = (mode is "bookmarks" or "highlights") ? Visibility.Visible : Visibility.Collapsed;
-
-        if (open) PopulateReaderDrawer(mode);
+        if (open)
+        {
+            EnsureReaderDrawerLoaded();
+            ReaderDrawerBorder!.Visibility = Visibility.Visible;
+            BookSearchInput.Visibility = mode == "search" ? Visibility.Visible : Visibility.Collapsed;
+            ReaderExportNotesBtn.Visibility = (mode is "bookmarks" or "highlights") ? Visibility.Visible : Visibility.Collapsed;
+            PopulateReaderDrawer(mode);
+        }
+        else if (ReaderDrawerBorder is not null)
+        {
+            ReaderDrawerBorder.Visibility = Visibility.Collapsed;
+            BookSearchInput.Visibility = Visibility.Collapsed;
+            ReaderExportNotesBtn.Visibility = Visibility.Collapsed;
+            ReaderDrawerListPanel.Children.Clear();
+        }
     }
 
-    private async void ReaderExportNotesBtn_Click(object sender, RoutedEventArgs e)
+    internal async void ReaderExportNotesBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_activeBook is null) return;
         await ExportNotesDialogAsync(_activeBook.Id, _activeBook.Title);
@@ -1207,8 +1412,8 @@ public sealed partial class MainWindow
 
     private void PopulateReaderDrawer(string mode)
     {
+        if (ReaderDrawerBorder is null || _activeBook is null) return;
         ReaderDrawerListPanel.Children.Clear();
-        if (_activeBook is null) return;
         var readerUi = GetReaderUiPalette();
 
         if (mode == "toc")
@@ -1365,7 +1570,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void BookSearchInput_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    internal async void BookSearchInput_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
         if (_activeBook?.Format != "epub") return;
         string q = args.QueryText?.Trim() ?? string.Empty;
@@ -1422,7 +1627,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void ReaderQuickBookmarkBtn_Click(object sender, RoutedEventArgs e)
+    internal async void ReaderQuickBookmarkBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_activeBook is null) return;
         CaptureCurrentScrollMetrics();
@@ -1440,7 +1645,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private void ReaderAppearanceBtn_Click(object sender, RoutedEventArgs e)
+    internal void ReaderAppearanceBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_activeBook is null) return;
         var readerUi = GetReaderUiPalette();
@@ -1641,7 +1846,7 @@ public sealed partial class MainWindow
         flyout.ShowAt(ReaderAppearanceBtn);
     }
 
-    private void ReaderFullscreenBtn_Click(object sender, RoutedEventArgs e) => ToggleFullscreen(!_isFullscreen);
+    internal void ReaderFullscreenBtn_Click(object sender, RoutedEventArgs e) => ToggleFullscreen(!_isFullscreen);
 
     private void ToggleFullscreen(bool enable)
     {
@@ -1649,7 +1854,8 @@ public sealed partial class MainWindow
         try
         {
             AppWindow.SetPresenter(enable ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
-            ReaderFullscreenIcon.Glyph = enable ? "\uE73F" : "\uE740";
+            if (ReaderOverlay is not null)
+                ReaderFullscreenIcon.Glyph = enable ? "\uE73F" : "\uE740";
         }
         catch { }
     }
@@ -1726,7 +1932,7 @@ public sealed partial class MainWindow
             else
                 await SetZoomAsync(1.0);
         }
-        else if (e.Key == VirtualKey.Space && _activeBook?.Format == "epub")
+        else if (e.Key == VirtualKey.Space && _activeBook?.Format == "epub" && EpubScrollViewer is not null)
         {
             e.Handled = true;
             double pageStep = Math.Max(160.0, EpubScrollViewer.ViewportHeight * 0.86);

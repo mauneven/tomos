@@ -11,6 +11,9 @@ public partial class App : Application
     private Window? _window;
     private Mutex? _instanceMutex;
 
+    private static Task<ReadingSettingsState>? _prefetchedSettingsTask;
+    private static Task<(LibraryStateDto? State, string? Error)>? _prefetchedLibraryTask;
+
     public static string? InitialOpenFilePath { get; private set; }
 
     public App()
@@ -35,6 +38,23 @@ public partial class App : Application
         };
     }
 
+    public static ReadingSettingsState ConsumePrefetchedSettings()
+    {
+        var task = Interlocked.Exchange(ref _prefetchedSettingsTask, null);
+        if (task is not null)
+        {
+            try { return task.GetAwaiter().GetResult(); }
+            catch { }
+        }
+        return SettingsStore.Load();
+    }
+
+    public static Task<(LibraryStateDto? State, string? Error)> ConsumePrefetchedLibraryAsync()
+    {
+        var task = Interlocked.Exchange(ref _prefetchedLibraryTask, null);
+        return task ?? CoreBridge.GetLibraryAsync();
+    }
+
     public static void LogDiagnostic(string message)
     {
         try
@@ -51,6 +71,10 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // Overlap disk I/O + Rust core DLL load + settings/library JSON parse with XAML MainWindow construction!
+        _prefetchedSettingsTask = Task.Run(SettingsStore.Load);
+        _prefetchedLibraryTask = CoreBridge.GetLibraryAsync();
+
         // Capture optional file path passed via Open With / double-click (.epub, .pdf, .cbz)
         var cliArgs = Environment.GetCommandLineArgs();
         if (cliArgs.Length > 1 && File.Exists(cliArgs[1]))

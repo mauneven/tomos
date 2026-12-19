@@ -31,20 +31,33 @@ public static class L10n
         new("uk",      "Українська"),
     };
 
+    private static readonly HashSet<string> KnownLanguages = new(StringComparer.Ordinal)
+    {
+        "en", "es", "pt", "zh-Hans", "zh-Hant", "fr", "de", "it", "ja", "ko", "ru", "ar", "hi", "tr", "pl", "nl", "id", "vi", "th", "uk"
+    };
+
     private static string _lang = "en";
+    private static string? _activeTableLang;
+    private static Dictionary<string, string>? _activeTable;
+    private static Dictionary<string, string>? _enFallbackTable;
 
     public static string CurrentLanguage => _lang;
     public static bool IsRtl() => _lang == "ar";
 
     public static void SetLanguage(string? pref)
     {
-        if (string.IsNullOrWhiteSpace(pref) || pref.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        string next = (string.IsNullOrWhiteSpace(pref) || pref.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            ? NormalizeLang(CultureInfo.CurrentUICulture.Name)
+            : NormalizeLang(pref);
+
+        if (_lang == next) return;
+        _lang = next;
+        // Release previous language dictionary so only the active language stays resident in RAM.
+        if (_activeTableLang != _lang)
         {
-            var ui = CultureInfo.CurrentUICulture.Name;
-            _lang = NormalizeLang(ui);
-            return;
+            _activeTable = null;
+            _activeTableLang = null;
         }
-        _lang = NormalizeLang(pref);
     }
 
     public static string NormalizeLang(string raw)
@@ -58,24 +71,90 @@ public static class L10n
             return "zh-Hans";
 
         var two = s.Split('-', '_')[0].ToLowerInvariant();
-        return Tables.ContainsKey(two) ? two : "en";
+        return KnownLanguages.Contains(two) ? two : "en";
+    }
+
+    private static Dictionary<string, string> GetActiveTable()
+    {
+        if (_activeTable is not null && _activeTableLang == _lang)
+            return _activeTable;
+
+        var table = _lang == "en"
+            ? (_enFallbackTable ??= BuildEn())
+            : BuildTable(_lang);
+        _activeTable = table;
+        _activeTableLang = _lang;
+        return table;
     }
 
     public static string Get(string key)
     {
-        if (Tables.TryGetValue(_lang, out var map) && map.TryGetValue(key, out var val) && !string.IsNullOrEmpty(val))
+        var active = GetActiveTable();
+        if (active.TryGetValue(key, out var val) && !string.IsNullOrEmpty(val))
             return val;
-        if (Tables["en"].TryGetValue(key, out var enVal))
-            return enVal;
+
+        if (_lang != "en")
+        {
+            var en = _enFallbackTable ??= BuildEn();
+            if (en.TryGetValue(key, out var enVal))
+                return enVal;
+        }
         return key;
     }
 
-    public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> AllTables => Tables;
-
-    private static readonly Dictionary<string, IReadOnlyDictionary<string, string>> Tables = new()
-    {
-        ["en"] = new Dictionary<string, string>
+    /// Materialized on-demand for test verification; unused languages are never allocated or retained at runtime.
+    public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> AllTables =>
+        new Dictionary<string, IReadOnlyDictionary<string, string>>(20, StringComparer.Ordinal)
         {
+        ["en"] = BuildEn(),
+        ["es"] = BuildEs(),
+        ["pt"] = BuildPt(),
+        ["zh-Hans"] = BuildZhHans(),
+        ["zh-Hant"] = BuildZhHant(),
+        ["fr"] = BuildFr(),
+        ["de"] = BuildDe(),
+        ["it"] = BuildIt(),
+        ["ja"] = BuildJa(),
+        ["ko"] = BuildKo(),
+        ["ru"] = BuildRu(),
+        ["ar"] = BuildAr(),
+        ["hi"] = BuildHi(),
+        ["tr"] = BuildTr(),
+        ["pl"] = BuildPl(),
+        ["nl"] = BuildNl(),
+        ["id"] = BuildId(),
+        ["vi"] = BuildVi(),
+        ["th"] = BuildTh(),
+        ["uk"] = BuildUk(),
+        };
+
+    private static Dictionary<string, string> BuildTable(string lang) => lang switch
+    {
+        "en" => BuildEn(),
+        "es" => BuildEs(),
+        "pt" => BuildPt(),
+        "zh-Hans" => BuildZhHans(),
+        "zh-Hant" => BuildZhHant(),
+        "fr" => BuildFr(),
+        "de" => BuildDe(),
+        "it" => BuildIt(),
+        "ja" => BuildJa(),
+        "ko" => BuildKo(),
+        "ru" => BuildRu(),
+        "ar" => BuildAr(),
+        "hi" => BuildHi(),
+        "tr" => BuildTr(),
+        "pl" => BuildPl(),
+        "nl" => BuildNl(),
+        "id" => BuildId(),
+        "vi" => BuildVi(),
+        "th" => BuildTh(),
+        "uk" => BuildUk(),
+        _ => BuildEn(),
+    };
+
+    private static Dictionary<string, string> BuildEn() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "min left", ["copy_text"] = "Copy paragraph", ["copied_toast"] = "Copied to clipboard", ["go_to_position"] = "Go to position", ["jump"] = "Jump", ["export_notes"] = "Export Notes (.md)", ["export_notes_done"] = "Notes exported to Markdown", ["export_all_notes"] = "Export all highlights & bookmarks", ["view_grid"] = "Grid view", ["view_list"] = "List view", ["sort_progress"] = "Reading Progress", ["sort_rating"] = "Rating", ["sort_series"] = "Series", ["rename"] = "Rename", ["book_details"] = "Book Details & Metadata", ["change_cover"] = "Change Cover", ["meta_title"] = "Title", ["meta_author"] = "Author", ["meta_series"] = "Series", ["meta_rating"] = "Rating", ["meta_publisher"] = "Publisher", ["meta_tags"] = "Tags (comma-separated)", ["meta_description"] = "Description", ["saved_toast"] = "Changes saved", ["library_tools"] = "Library & Data", ["watched_folders"] = "Watched folders", ["rescan_folders"] = "Rescan Folders", ["data_folder"] = "Library data folder", ["open_folder"] = "Open Folder",
             ["reader_translucent"] = "Translucent reading background",
             ["app_tagline"] = "Native Windows 11 EPUB, PDF & Manga Reader",
@@ -193,9 +272,10 @@ public static class L10n
             ["folder_scanned"] = "Folder scanned",
             ["about_title"] = "About Tomos",
             ["about_desc"] = "Free, ad-free, open-source native Windows 11 reader built with WinUI 3 and Rust. Zero telemetry.",
-        },
-        ["es"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildEs() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "min restantes", ["copy_text"] = "Copiar párrafo", ["copied_toast"] = "Copiado al portapapeles", ["go_to_position"] = "Ir a la posición", ["jump"] = "Ir", ["export_notes"] = "Exportar notas (.md)", ["export_notes_done"] = "Notas exportadas a Markdown", ["export_all_notes"] = "Exportar todos los resaltados y marcadores", ["view_grid"] = "Vista de cuadrícula", ["view_list"] = "Vista de lista", ["sort_progress"] = "Progreso de lectura", ["sort_rating"] = "Valoración", ["sort_series"] = "Serie", ["rename"] = "Renombrar", ["book_details"] = "Detalles y metadatos", ["change_cover"] = "Cambiar portada", ["meta_title"] = "Título", ["meta_author"] = "Autor", ["meta_series"] = "Serie", ["meta_rating"] = "Valoración", ["meta_publisher"] = "Editorial", ["meta_tags"] = "Etiquetas (separadas por coma)", ["meta_description"] = "Descripción", ["saved_toast"] = "Cambios guardados", ["library_tools"] = "Biblioteca y datos", ["watched_folders"] = "Carpetas vigiladas", ["rescan_folders"] = "Reescanear carpetas", ["data_folder"] = "Carpeta de datos", ["open_folder"] = "Abrir carpeta",
             ["reader_translucent"] = "Fondo de lectura translúcido",
             ["app_tagline"] = "Lector nativo de EPUB, PDF y Manga para Windows 11",
@@ -313,9 +393,10 @@ public static class L10n
             ["folder_scanned"] = "Carpeta escaneada",
             ["about_title"] = "Acerca de Tomos",
             ["about_desc"] = "Lector nativo de Windows 11 gratis, sin anuncios y de código abierto en WinUI 3 y Rust. Cero telemetría.",
-        },
-        ["pt"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildPt() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "min restantes", ["copy_text"] = "Copiar parágrafo", ["copied_toast"] = "Copiado para a área de transferência", ["go_to_position"] = "Ir para posição", ["jump"] = "Ir", ["export_notes"] = "Exportar notas (.md)", ["export_notes_done"] = "Notas exportadas para Markdown", ["export_all_notes"] = "Exportar todos os destaques e marcadores", ["view_grid"] = "Visualização em grade", ["view_list"] = "Visualização em lista", ["sort_progress"] = "Progresso de leitura", ["sort_rating"] = "Avaliação", ["sort_series"] = "Série", ["rename"] = "Renomear", ["book_details"] = "Detalhes e metadados", ["change_cover"] = "Alterar capa", ["meta_title"] = "Título", ["meta_author"] = "Autor", ["meta_series"] = "Série", ["meta_rating"] = "Avaliação", ["meta_publisher"] = "Editora", ["meta_tags"] = "Tags (separadas por vírgula)", ["meta_description"] = "Descrição", ["saved_toast"] = "Alterações salvas", ["library_tools"] = "Biblioteca e dados", ["watched_folders"] = "Pastas monitoradas", ["rescan_folders"] = "Reescanear pastas", ["data_folder"] = "Pasta de dados", ["open_folder"] = "Abrir pasta",
             ["reader_translucent"] = "Fundo de leitura translúcido",
             ["app_tagline"] = "Leitor nativo de EPUB, PDF e Mangá para Windows 11",
@@ -433,9 +514,10 @@ public static class L10n
             ["folder_scanned"] = "Pasta escaneada",
             ["about_title"] = "Sobre o Tomos",
             ["about_desc"] = "Leitor nativo de Windows 11 grátis, sem anúncios e open-source em WinUI 3 e Rust.",
-        },
-        ["zh-Hans"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildZhHans() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "分钟剩余", ["copy_text"] = "复制段落", ["copied_toast"] = "已复制到剪贴板", ["go_to_position"] = "跳转到位置", ["jump"] = "跳转", ["export_notes"] = "导出笔记 (.md)", ["export_notes_done"] = "笔记已导出为 Markdown", ["export_all_notes"] = "导出全部高亮与书签", ["view_grid"] = "网格视图", ["view_list"] = "列表视图", ["sort_progress"] = "阅读进度", ["sort_rating"] = "评分", ["sort_series"] = "系列", ["rename"] = "重命名", ["book_details"] = "书籍详情与元数据", ["change_cover"] = "更换封面", ["meta_title"] = "书名", ["meta_author"] = "作者", ["meta_series"] = "系列", ["meta_rating"] = "评分", ["meta_publisher"] = "出版社", ["meta_tags"] = "标签（逗号分隔）", ["meta_description"] = "简介", ["saved_toast"] = "已保存更改", ["library_tools"] = "书库与数据", ["watched_folders"] = "已监控文件夹", ["rescan_folders"] = "重新扫描文件夹", ["data_folder"] = "书库数据文件夹", ["open_folder"] = "打开文件夹",
             ["reader_translucent"] = "半透明阅读背景",
             ["app_tagline"] = "Windows 11 原生 EPUB、PDF 与漫画阅读器",
@@ -466,9 +548,10 @@ public static class L10n
             ["supporter_store_hint"] = "请从 Microsoft Store 安装 Tomos 以解锁。", ["open_store"] = "打开 Microsoft Store",
             ["imported_toast"] = "已导入书库", ["folder_scanned"] = "文件夹扫描完成", ["about_title"] = "关于 Tomos",
             ["about_desc"] = "免费、无广告、开源的 Windows 11 原生阅读器，基于 WinUI 3 与 Rust 构建。",
-        },
-        ["zh-Hant"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildZhHant() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "分鐘剩餘", ["copy_text"] = "複製段落", ["copied_toast"] = "已複製到剪貼簿", ["go_to_position"] = "跳轉到位置", ["jump"] = "跳轉", ["export_notes"] = "匯出筆記 (.md)", ["export_notes_done"] = "筆記已匯出為 Markdown", ["export_all_notes"] = "匯出所有高亮與書籤", ["view_grid"] = "格狀檢視", ["view_list"] = "清單檢視", ["sort_progress"] = "閱讀進度", ["sort_rating"] = "評分", ["sort_series"] = "系列", ["rename"] = "重新命名", ["book_details"] = "書籍詳情與中繼資料", ["change_cover"] = "更換封面", ["meta_title"] = "書名", ["meta_author"] = "作者", ["meta_series"] = "系列", ["meta_rating"] = "評分", ["meta_publisher"] = "出版社", ["meta_tags"] = "標籤（逗號分隔）", ["meta_description"] = "簡介", ["saved_toast"] = "已儲存變更", ["library_tools"] = "書庫與資料", ["watched_folders"] = "監控資料夾", ["rescan_folders"] = "重新掃描資料夾", ["data_folder"] = "書庫資料夾", ["open_folder"] = "開啟資料夾",
             ["reader_translucent"] = "半透明閱讀背景",
             ["app_tagline"] = "Windows 11 原生 EPUB、PDF 與漫畫閱讀器",
@@ -499,9 +582,10 @@ public static class L10n
             ["supporter_store_hint"] = "請從 Microsoft Store 安裝 Tomos 以解鎖。", ["open_store"] = "開啟 Microsoft Store",
             ["imported_toast"] = "已匯入書庫", ["folder_scanned"] = "資料夾掃描完成", ["about_title"] = "關於 Tomos",
             ["about_desc"] = "免費、無廣告、開源的 Windows 11 原生閱讀器，採用 WinUI 3 與 Rust 打造。",
-        },
-        ["fr"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildFr() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "min restantes", ["copy_text"] = "Copier le paragraphe", ["copied_toast"] = "Copié dans le presse-papiers", ["go_to_position"] = "Aller à la position", ["jump"] = "Aller", ["export_notes"] = "Exporter les notes (.md)", ["export_notes_done"] = "Notes exportées en Markdown", ["export_all_notes"] = "Exporter tous les surlignages et marque-pages", ["view_grid"] = "Vue grille", ["view_list"] = "Vue liste", ["sort_progress"] = "Progression", ["sort_rating"] = "Note", ["sort_series"] = "Série", ["rename"] = "Renommer", ["book_details"] = "Détails et métadonnées", ["change_cover"] = "Changer la couverture", ["meta_title"] = "Titre", ["meta_author"] = "Auteur", ["meta_series"] = "Série", ["meta_rating"] = "Note", ["meta_publisher"] = "Éditeur", ["meta_tags"] = "Tags (séparés par virgule)", ["meta_description"] = "Description", ["saved_toast"] = "Modifications enregistrées", ["library_tools"] = "Bibliothèque et données", ["watched_folders"] = "Dossiers surveillés", ["rescan_folders"] = "Rescanner les dossiers", ["data_folder"] = "Dossier de données", ["open_folder"] = "Ouvrir le dossier",
             ["reader_translucent"] = "Arrière-plan de lecture translucide",
             ["app_tagline"] = "Lecteur natif EPUB, PDF et Manga pour Windows 11",
@@ -532,9 +616,10 @@ public static class L10n
             ["supporter_store_hint"] = "Installez Tomos via le Microsoft Store pour débloquer.", ["open_store"] = "Ouvrir le Microsoft Store",
             ["imported_toast"] = "Importé dans la bibliothèque", ["folder_scanned"] = "Dossier analysé", ["about_title"] = "À propos de Tomos",
             ["about_desc"] = "Lecteur natif Windows 11 gratuit, sans pub et open-source en WinUI 3 et Rust.",
-        },
-        ["de"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildDe() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "Min. übrig", ["copy_text"] = "Absatz kopieren", ["copied_toast"] = "In Zwischenablage kopiert", ["go_to_position"] = "Gehe zu Position", ["jump"] = "Springen", ["export_notes"] = "Notizen exportieren (.md)", ["export_notes_done"] = "Notizen als Markdown exportiert", ["export_all_notes"] = "Alle Markierungen & Lesezeichen exportieren", ["view_grid"] = "Rasteransicht", ["view_list"] = "Listenansicht", ["sort_progress"] = "Lesefortschritt", ["sort_rating"] = "Bewertung", ["sort_series"] = "Reihe", ["rename"] = "Umbenennen", ["book_details"] = "Buchdetails & Metadaten", ["change_cover"] = "Cover ändern", ["meta_title"] = "Titel", ["meta_author"] = "Autor", ["meta_series"] = "Reihe", ["meta_rating"] = "Bewertung", ["meta_publisher"] = "Verlag", ["meta_tags"] = "Tags (kommagetrennt)", ["meta_description"] = "Beschreibung", ["saved_toast"] = "Änderungen gespeichert", ["library_tools"] = "Bibliothek & Daten", ["watched_folders"] = "Überwachte Ordner", ["rescan_folders"] = "Ordner neu scannen", ["data_folder"] = "Datenordner", ["open_folder"] = "Ordner öffnen",
             ["reader_translucent"] = "Durchscheinender Lesehintergrund",
             ["app_tagline"] = "Nativer Windows 11 EPUB-, PDF- & Manga-Reader",
@@ -565,9 +650,10 @@ public static class L10n
             ["supporter_store_hint"] = "Installiere Tomos aus dem Microsoft Store zum Freischalten.", ["open_store"] = "Microsoft Store öffnen",
             ["imported_toast"] = "Zur Bibliothek hinzugefügt", ["folder_scanned"] = "Ordner gescannt", ["about_title"] = "Über Tomos",
             ["about_desc"] = "Kostenloser, werbefreier Open-Source-Reader für Windows 11 mit WinUI 3 und Rust.",
-        },
-        ["it"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildIt() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "min rimanenti", ["copy_text"] = "Copia paragrafo", ["copied_toast"] = "Copiato negli appunti", ["go_to_position"] = "Vai alla posizione", ["jump"] = "Vai", ["export_notes"] = "Esporta note (.md)", ["export_notes_done"] = "Note esportate in Markdown", ["export_all_notes"] = "Esporta tutte le evidenziazioni e segnalibri", ["view_grid"] = "Vista griglia", ["view_list"] = "Vista elenco", ["sort_progress"] = "Avanzamento", ["sort_rating"] = "Valutazione", ["sort_series"] = "Serie", ["rename"] = "Rinomina", ["book_details"] = "Dettagli e metadati", ["change_cover"] = "Cambia copertina", ["meta_title"] = "Titolo", ["meta_author"] = "Autore", ["meta_series"] = "Serie", ["meta_rating"] = "Valutazione", ["meta_publisher"] = "Editore", ["meta_tags"] = "Tag (separati da virgola)", ["meta_description"] = "Descrizione", ["saved_toast"] = "Modifiche salvate", ["library_tools"] = "Libreria e dati", ["watched_folders"] = "Cartelle monitorate", ["rescan_folders"] = "Riscansiona cartelle", ["data_folder"] = "Cartella dati", ["open_folder"] = "Apri cartella",
             ["reader_translucent"] = "Sfondo di lettura traslucido",
             ["app_tagline"] = "Lettore nativo EPUB, PDF e Manga per Windows 11",
@@ -598,9 +684,10 @@ public static class L10n
             ["supporter_store_hint"] = "Installa Tomos dal Microsoft Store per sbloccare.", ["open_store"] = "Apri Microsoft Store",
             ["imported_toast"] = "Importato nella libreria", ["folder_scanned"] = "Cartella scansionata", ["about_title"] = "Info su Tomos",
             ["about_desc"] = "Lettore nativo Windows 11 gratuito, senza pubblicità e open-source in WinUI 3 e Rust.",
-        },
-        ["ja"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildJa() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "分残り", ["copy_text"] = "段落をコピー", ["copied_toast"] = "クリップボードにコピーしました", ["go_to_position"] = "位置へ移動", ["jump"] = "移動", ["export_notes"] = "ノートを書き出す (.md)", ["export_notes_done"] = "Markdownに書き出しました", ["export_all_notes"] = "すべてのハイライトとしおりを書き出す", ["view_grid"] = "グリッド表示", ["view_list"] = "リスト表示", ["sort_progress"] = "読書進捗", ["sort_rating"] = "評価", ["sort_series"] = "シリーズ", ["rename"] = "名前を変更", ["book_details"] = "書籍情報とメタデータ", ["change_cover"] = "表紙を変更", ["meta_title"] = "タイトル", ["meta_author"] = "著者", ["meta_series"] = "シリーズ", ["meta_rating"] = "評価", ["meta_publisher"] = "出版社", ["meta_tags"] = "タグ（カンマ区切り）", ["meta_description"] = "説明", ["saved_toast"] = "変更を保存しました", ["library_tools"] = "ライブラリとデータ", ["watched_folders"] = "監視フォルダ", ["rescan_folders"] = "フォルダを再スキャン", ["data_folder"] = "データフォルダ", ["open_folder"] = "フォルダを開く",
             ["reader_translucent"] = "半透明の読書背景",
             ["app_tagline"] = "Windows 11 ネイティブ EPUB・PDF・マンガリーダー",
@@ -631,9 +718,10 @@ public static class L10n
             ["supporter_store_hint"] = "Microsoft Store からインストールして解除してください。", ["open_store"] = "Microsoft Store を開く",
             ["imported_toast"] = "ライブラリに追加しました", ["folder_scanned"] = "フォルダをスキャンしました", ["about_title"] = "Tomos について",
             ["about_desc"] = "WinUI 3 と Rust で作られた無料・広告なし・オープンソースの Windows 11 リーダー。",
-        },
-        ["ko"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildKo() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "분 남음", ["copy_text"] = "단락 복사", ["copied_toast"] = "클립보드에 복사됨", ["go_to_position"] = "위치로 이동", ["jump"] = "이동", ["export_notes"] = "노트 내보내기 (.md)", ["export_notes_done"] = "Markdown으로 내보냈습니다", ["export_all_notes"] = "모든 하이라이트 및 북마크 내보내기", ["view_grid"] = "그리드 보기", ["view_list"] = "목록 보기", ["sort_progress"] = "읽기 진행률", ["sort_rating"] = "평점", ["sort_series"] = "시리즈", ["rename"] = "이름 바꾸기", ["book_details"] = "책 정보 및 메타데이터", ["change_cover"] = "표지 변경", ["meta_title"] = "제목", ["meta_author"] = "저자", ["meta_series"] = "시리즈", ["meta_rating"] = "평점", ["meta_publisher"] = "출판사", ["meta_tags"] = "태그 (쉼표 구분)", ["meta_description"] = "설명", ["saved_toast"] = "변경 사항 저장됨", ["library_tools"] = "라이브러리 및 데이터", ["watched_folders"] = "감시 폴더", ["rescan_folders"] = "폴더 다시 스캔", ["data_folder"] = "데이터 폴더", ["open_folder"] = "폴더 열기",
             ["reader_translucent"] = "반투명 읽기 배경",
             ["app_tagline"] = "Windows 11 네이티브 EPUB, PDF 및 만화 리더",
@@ -664,9 +752,10 @@ public static class L10n
             ["supporter_store_hint"] = "잠금 해제하려면 Microsoft Store에서 Tomos를 설치하세요.", ["open_store"] = "Microsoft Store 열기",
             ["imported_toast"] = "서재에 추가됨", ["folder_scanned"] = "폴더 스캔 완료", ["about_title"] = "Tomos 정보",
             ["about_desc"] = "WinUI 3 및 Rust로 제작된 무료, 광고 없는 오픈 소스 Windows 11 리더.",
-        },
-        ["ru"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildRu() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "мин. осталось", ["copy_text"] = "Копировать абзац", ["copied_toast"] = "Скопировано в буфер обмена", ["go_to_position"] = "Перейти к позиции", ["jump"] = "Перейти", ["export_notes"] = "Экспорт заметок (.md)", ["export_notes_done"] = "Заметки экспортированы в Markdown", ["export_all_notes"] = "Экспортировать все выделения и закладки", ["view_grid"] = "Сетка", ["view_list"] = "Список", ["sort_progress"] = "Прогресс чтения", ["sort_rating"] = "Оценка", ["sort_series"] = "Серия", ["rename"] = "Переименовать", ["book_details"] = "Сведения и метаданные", ["change_cover"] = "Изменить обложку", ["meta_title"] = "Название", ["meta_author"] = "Автор", ["meta_series"] = "Серия", ["meta_rating"] = "Оценка", ["meta_publisher"] = "Издательство", ["meta_tags"] = "Теги (через запятую)", ["meta_description"] = "Описание", ["saved_toast"] = "Изменения сохранены", ["library_tools"] = "Библиотека и данные", ["watched_folders"] = "Отслеживаемые папки", ["rescan_folders"] = "Пересканировать папки", ["data_folder"] = "Папка данных", ["open_folder"] = "Открыть папку",
             ["reader_translucent"] = "Полупрозрачный фон чтения",
             ["app_tagline"] = "Нативная читалка EPUB, PDF и манги для Windows 11",
@@ -697,9 +786,10 @@ public static class L10n
             ["supporter_store_hint"] = "Установите Tomos из Microsoft Store для разблокировки.", ["open_store"] = "Открыть Microsoft Store",
             ["imported_toast"] = "Добавлено в библиотеку", ["folder_scanned"] = "Папка просканирована", ["about_title"] = "О Tomos",
             ["about_desc"] = "Бесплатная, без рекламы, открытая читалка для Windows 11 на WinUI 3 и Rust.",
-        },
-        ["ar"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildAr() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "دقيقة متبقية", ["copy_text"] = "نسخ الفقرة", ["copied_toast"] = "تم النسخ إلى الحافظة", ["go_to_position"] = "الانتقال إلى الموضع", ["jump"] = "انتقال", ["export_notes"] = "تصدير الملاحظات (.md)", ["export_notes_done"] = "تم تصدير الملاحظات إلى Markdown", ["export_all_notes"] = "تصدير كل التظليلات والإشارات المرجعية", ["view_grid"] = "عرض شبكي", ["view_list"] = "عرض قائمة", ["sort_progress"] = "تقدم القراءة", ["sort_rating"] = "التقييم", ["sort_series"] = "السلسلة", ["rename"] = "إعادة تسمية", ["book_details"] = "تفاصيل الكتاب والبيانات", ["change_cover"] = "تغيير الغلاف", ["meta_title"] = "العنوان", ["meta_author"] = "المؤلف", ["meta_series"] = "السلسلة", ["meta_rating"] = "التقييم", ["meta_publisher"] = "الناشر", ["meta_tags"] = "الوسوم (مفصولة بفاصلة)", ["meta_description"] = "الوصف", ["saved_toast"] = "تم حفظ التغييرات", ["library_tools"] = "المكتبة والبيانات", ["watched_folders"] = "المجلدات المراقبة", ["rescan_folders"] = "إعادة فحص المجلدات", ["data_folder"] = "مجلد البيانات", ["open_folder"] = "فتح المجلد",
             ["reader_translucent"] = "خلفية قراءة شبه شفافة",
             ["app_tagline"] = "قارئ EPUB وPDF ومانغا أصلي لنظام Windows 11",
@@ -730,9 +820,10 @@ public static class L10n
             ["supporter_store_hint"] = "ثبّت Tomos من Microsoft Store للتفعيل.", ["open_store"] = "فتح Microsoft Store",
             ["imported_toast"] = "تمت الإضافة إلى المكتبة", ["folder_scanned"] = "تم فحص المجلد", ["about_title"] = "حول Tomos",
             ["about_desc"] = "قارئ مجاني ومفتوح المصدر لنظام Windows 11 مبني بـ WinUI 3 وRust.",
-        },
-        ["hi"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildHi() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "मिनट शेष", ["copy_text"] = "अनुच्छेद कॉपी करें", ["copied_toast"] = "क्लिपबोर्ड पर कॉपी किया गया", ["go_to_position"] = "स्थान पर जाएं", ["jump"] = "जाएं", ["export_notes"] = "नोट्स निर्यात करें (.md)", ["export_notes_done"] = "नोट्स Markdown में निर्यात किए गए", ["export_all_notes"] = "सभी हाइलाइट्स और बुकमार्क निर्यात करें", ["view_grid"] = "ग्रिड दृश्य", ["view_list"] = "सूची दृश्य", ["sort_progress"] = "पढ़ने की प्रगति", ["sort_rating"] = "रेटिंग", ["sort_series"] = "श्रृंखला", ["rename"] = "नाम बदलें", ["book_details"] = "पुस्तक विवरण और मेटाडेटा", ["change_cover"] = "कवर बदलें", ["meta_title"] = "शीर्षक", ["meta_author"] = "लेखक", ["meta_series"] = "श्रृंखला", ["meta_rating"] = "रेटिंग", ["meta_publisher"] = "प्रकाशक", ["meta_tags"] = "टैग (अल्पविराम से अलग)", ["meta_description"] = "विवरण", ["saved_toast"] = "बदलाव सहेजे गए", ["library_tools"] = "लाइब्रेरी और डेटा", ["watched_folders"] = "निगरानी फ़ोल्डर", ["rescan_folders"] = "फ़ोल्डर फिर से स्कैन करें", ["data_folder"] = "डेटा फ़ोल्डर", ["open_folder"] = "फ़ोल्डर खोलें",
             ["reader_translucent"] = "पारभासी पठन पृष्ठभूमि",
             ["app_tagline"] = "Windows 11 के लिए नेटिव EPUB, PDF और मंगा रीडर",
@@ -763,9 +854,10 @@ public static class L10n
             ["supporter_store_hint"] = "अनलॉक करने के लिए Microsoft Store से Tomos इंस्टॉल करें।", ["open_store"] = "Microsoft Store खोलें",
             ["imported_toast"] = "लाइब्रेरी में जोड़ा गया", ["folder_scanned"] = "फ़ोल्डर स्कैन पूर्ण", ["about_title"] = "Tomos के बारे में",
             ["about_desc"] = "WinUI 3 और Rust में निर्मित मुफ़्त, विज्ञापन-मुक्त, ओपन-सोर्स Windows 11 रीडर।",
-        },
-        ["tr"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildTr() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "dk kaldı", ["copy_text"] = "Paragrafı kopyala", ["copied_toast"] = "Panoya kopyalandı", ["go_to_position"] = "Konuma git", ["jump"] = "Git", ["export_notes"] = "Notları dışa aktar (.md)", ["export_notes_done"] = "Notlar Markdown olarak aktarıldı", ["export_all_notes"] = "Tüm vurguları ve yer imlerini dışa aktar", ["view_grid"] = "Izgara görünümü", ["view_list"] = "Liste görünümü", ["sort_progress"] = "Okuma ilerlemesi", ["sort_rating"] = "Puan", ["sort_series"] = "Seri", ["rename"] = "Yeniden adlandır", ["book_details"] = "Kitap ayrıntıları ve meta veriler", ["change_cover"] = "Kapağı değiştir", ["meta_title"] = "Başlık", ["meta_author"] = "Yazar", ["meta_series"] = "Seri", ["meta_rating"] = "Puan", ["meta_publisher"] = "Yayıncı", ["meta_tags"] = "Etiketler (virgülle ayrılmış)", ["meta_description"] = "Açıklama", ["saved_toast"] = "Değişiklikler kaydedildi", ["library_tools"] = "Kitaplık ve veriler", ["watched_folders"] = "İzlenen klasörler", ["rescan_folders"] = "Klasörleri yeniden tara", ["data_folder"] = "Veri klasörü", ["open_folder"] = "Klasörü aç",
             ["reader_translucent"] = "Yarı saydam okuma arka planı",
             ["app_tagline"] = "Yerel Windows 11 EPUB, PDF ve Manga Okuyucu",
@@ -796,9 +888,10 @@ public static class L10n
             ["supporter_store_hint"] = "Kilidi açmak için Tomos'u Microsoft Store'dan yükleyin.", ["open_store"] = "Microsoft Store'u Aç",
             ["imported_toast"] = "Kitaplığa eklendi", ["folder_scanned"] = "Klasör tarandı", ["about_title"] = "Tomos Hakkında",
             ["about_desc"] = "WinUI 3 ve Rust ile geliştirilen ücretsiz, reklamsız, açık kaynaklı Windows 11 okuyucu.",
-        },
-        ["pl"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildPl() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "min pozostało", ["copy_text"] = "Kopiuj akapit", ["copied_toast"] = "Skopiowano do schowka", ["go_to_position"] = "Przejdź do pozycji", ["jump"] = "Przejdź", ["export_notes"] = "Eksportuj notatki (.md)", ["export_notes_done"] = "Notatki wyeksportowane do Markdown", ["export_all_notes"] = "Eksportuj wszystkie zaznaczenia i zakładki", ["view_grid"] = "Widok siatki", ["view_list"] = "Widok listy", ["sort_progress"] = "Postęp czytania", ["sort_rating"] = "Ocena", ["sort_series"] = "Seria", ["rename"] = "Zmień nazwę", ["book_details"] = "Szczegóły i metadane", ["change_cover"] = "Zmień okładkę", ["meta_title"] = "Tytuł", ["meta_author"] = "Autor", ["meta_series"] = "Seria", ["meta_rating"] = "Ocena", ["meta_publisher"] = "Wydawca", ["meta_tags"] = "Tagi (oddzielone przecinkiem)", ["meta_description"] = "Opis", ["saved_toast"] = "Zapisano zmiany", ["library_tools"] = "Biblioteka i dane", ["watched_folders"] = "Monitorowane foldery", ["rescan_folders"] = "Skanuj foldery ponownie", ["data_folder"] = "Folder danych", ["open_folder"] = "Otwórz folder",
             ["reader_translucent"] = "Półprzezroczyste tło czytania",
             ["app_tagline"] = "Natywny czytnik EPUB, PDF i mangi dla Windows 11",
@@ -829,9 +922,10 @@ public static class L10n
             ["supporter_store_hint"] = "Zainstaluj Tomos z Microsoft Store, aby odblokować.", ["open_store"] = "Otwórz Microsoft Store",
             ["imported_toast"] = "Dodano do biblioteki", ["folder_scanned"] = "Folder przeskanowany", ["about_title"] = "O Tomos",
             ["about_desc"] = "Darmowy czytnik open-source bez reklam dla Windows 11 w WinUI 3 i Rust.",
-        },
-        ["nl"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildNl() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "min over", ["copy_text"] = "Alinea kopiëren", ["copied_toast"] = "Gekopieerd naar klembord", ["go_to_position"] = "Ga naar positie", ["jump"] = "Ga", ["export_notes"] = "Notities exporteren (.md)", ["export_notes_done"] = "Notities geëxporteerd naar Markdown", ["export_all_notes"] = "Alle markeringen en bladwijzers exporteren", ["view_grid"] = "Rasterweergave", ["view_list"] = "Lijstweergave", ["sort_progress"] = "Leesvoortgang", ["sort_rating"] = "Beoordeling", ["sort_series"] = "Serie", ["rename"] = "Hernoemen", ["book_details"] = "Boekdetails en metadata", ["change_cover"] = "Omslag wijzigen", ["meta_title"] = "Titel", ["meta_author"] = "Auteur", ["meta_series"] = "Serie", ["meta_rating"] = "Beoordeling", ["meta_publisher"] = "Uitgever", ["meta_tags"] = "Tags (kommagescheiden)", ["meta_description"] = "Beschrijving", ["saved_toast"] = "Wijzigingen opgeslagen", ["library_tools"] = "Bibliotheek en gegevens", ["watched_folders"] = "Bewaakte mappen", ["rescan_folders"] = "Mappen opnieuw scannen", ["data_folder"] = "Gegevensmap", ["open_folder"] = "Map openen",
             ["reader_translucent"] = "Doorschijnende leesachtergrond",
             ["app_tagline"] = "Native Windows 11 EPUB-, PDF- & Mangalezer",
@@ -862,9 +956,10 @@ public static class L10n
             ["supporter_store_hint"] = "Installeer Tomos uit de Microsoft Store om te ontgrendelen.", ["open_store"] = "Microsoft Store openen",
             ["imported_toast"] = "Geïmporteerd in bibliotheek", ["folder_scanned"] = "Map gescand", ["about_title"] = "Over Tomos",
             ["about_desc"] = "Gratis, reclamevrije open-source Windows 11-lezer gebouwd met WinUI 3 en Rust.",
-        },
-        ["id"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildId() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "mnt tersisa", ["copy_text"] = "Salin paragraf", ["copied_toast"] = "Disalin ke papan klip", ["go_to_position"] = "Ke posisi", ["jump"] = "Lompat", ["export_notes"] = "Ekspor catatan (.md)", ["export_notes_done"] = "Catatan diekspor ke Markdown", ["export_all_notes"] = "Ekspor semua sorotan & markah", ["view_grid"] = "Tampilan kisi", ["view_list"] = "Tampilan daftar", ["sort_progress"] = "Progres membaca", ["sort_rating"] = "Peringkat", ["sort_series"] = "Seri", ["rename"] = "Ganti nama", ["book_details"] = "Detail & metadata buku", ["change_cover"] = "Ganti sampul", ["meta_title"] = "Judul", ["meta_author"] = "Penulis", ["meta_series"] = "Seri", ["meta_rating"] = "Peringkat", ["meta_publisher"] = "Penerbit", ["meta_tags"] = "Tag (pisahkan koma)", ["meta_description"] = "Deskripsi", ["saved_toast"] = "Perubahan disimpan", ["library_tools"] = "Perpustakaan & data", ["watched_folders"] = "Folder dipantau", ["rescan_folders"] = "Pindai ulang folder", ["data_folder"] = "Folder data", ["open_folder"] = "Buka folder",
             ["reader_translucent"] = "Latar baca tembus pandang",
             ["app_tagline"] = "Pembaca EPUB, PDF & Manga Asli Windows 11",
@@ -895,9 +990,10 @@ public static class L10n
             ["supporter_store_hint"] = "Instal Tomos dari Microsoft Store untuk membuka.", ["open_store"] = "Buka Microsoft Store",
             ["imported_toast"] = "Ditambahkan ke perpustakaan", ["folder_scanned"] = "Folder selesai dipindai", ["about_title"] = "Tentang Tomos",
             ["about_desc"] = "Pembaca Windows 11 gratis, bebas iklan, dan sumber terbuka dengan WinUI 3 & Rust.",
-        },
-        ["vi"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildVi() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "phút còn lại", ["copy_text"] = "Sao chép đoạn văn", ["copied_toast"] = "Đã sao chép vào bảng tạm", ["go_to_position"] = "Đi tới vị trí", ["jump"] = "Đi tới", ["export_notes"] = "Xuất ghi chú (.md)", ["export_notes_done"] = "Đã xuất ghi chú ra Markdown", ["export_all_notes"] = "Xuất tất cả đánh dấu và dấu trang", ["view_grid"] = "Dạng lưới", ["view_list"] = "Dạng danh sách", ["sort_progress"] = "Tiến độ đọc", ["sort_rating"] = "Đánh giá", ["sort_series"] = "Bộ truyện", ["rename"] = "Đổi tên", ["book_details"] = "Chi tiết & siêu dữ liệu", ["change_cover"] = "Đổi ảnh bìa", ["meta_title"] = "Tiêu đề", ["meta_author"] = "Tác giả", ["meta_series"] = "Bộ sách", ["meta_rating"] = "Đánh giá", ["meta_publisher"] = "Nhà xuất bản", ["meta_tags"] = "Thẻ (cách nhau bằng dấu phẩy)", ["meta_description"] = "Mô tả", ["saved_toast"] = "Đã lưu thay đổi", ["library_tools"] = "Thư viện & dữ liệu", ["watched_folders"] = "Thư mục theo dõi", ["rescan_folders"] = "Quét lại thư mục", ["data_folder"] = "Thư mục dữ liệu", ["open_folder"] = "Mở thư mục",
             ["reader_translucent"] = "Nền đọc trong mờ",
             ["app_tagline"] = "Trình đọc EPUB, PDF & Manga gốc cho Windows 11",
@@ -928,9 +1024,10 @@ public static class L10n
             ["supporter_store_hint"] = "Cài đặt Tomos từ Microsoft Store để mở khóa.", ["open_store"] = "Mở Microsoft Store",
             ["imported_toast"] = "Đã thêm vào thư viện", ["folder_scanned"] = "Đã quét xong thư mục", ["about_title"] = "Giới thiệu Tomos",
             ["about_desc"] = "Trình đọc Windows 11 miễn phí, không quảng cáo, mã nguồn mở bằng WinUI 3 và Rust.",
-        },
-        ["th"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildTh() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "นาทีที่เหลือ", ["copy_text"] = "คัดลอกย่อหน้า", ["copied_toast"] = "คัดลอกไปยังคลิปบอร์ดแล้ว", ["go_to_position"] = "ไปยังตำแหน่ง", ["jump"] = "ไป", ["export_notes"] = "ส่งออกโน้ต (.md)", ["export_notes_done"] = "ส่งออกโน้ตเป็น Markdown แล้ว", ["export_all_notes"] = "ส่งออกไฮไลต์และบุ๊กมาร์กทั้งหมด", ["view_grid"] = "มุมมองตาราง", ["view_list"] = "มุมมองรายการ", ["sort_progress"] = "ความคืบหน้าการอ่าน", ["sort_rating"] = "คะแนน", ["sort_series"] = "ซีรีส์", ["rename"] = "เปลี่ยนชื่อ", ["book_details"] = "รายละเอียดและเมตาดาตา", ["change_cover"] = "เปลี่ยนปก", ["meta_title"] = "ชื่อเรื่อง", ["meta_author"] = "ผู้เขียน", ["meta_series"] = "ซีรีส์", ["meta_rating"] = "คะแนน", ["meta_publisher"] = "สำนักพิมพ์", ["meta_tags"] = "แท็ก (คั่นด้วยจุลภาค)", ["meta_description"] = "คำอธิบาย", ["saved_toast"] = "บันทึกการเปลี่ยนแปลงแล้ว", ["library_tools"] = "คลังหนังสือและข้อมูล", ["watched_folders"] = "โฟลเดอร์ที่เฝ้าดู", ["rescan_folders"] = "สแกนโฟลเดอร์อีกครั้ง", ["data_folder"] = "โฟลเดอร์ข้อมูล", ["open_folder"] = "เปิดโฟลเดอร์",
             ["reader_translucent"] = "พื้นหลังการอ่านแบบโปร่งแสง",
             ["app_tagline"] = "โปรแกรมอ่าน EPUB, PDF และมังงะสำหรับ Windows 11",
@@ -961,9 +1058,10 @@ public static class L10n
             ["supporter_store_hint"] = "ติดตั้ง Tomos จาก Microsoft Store เพื่อปลดล็อก", ["open_store"] = "เปิด Microsoft Store",
             ["imported_toast"] = "เพิ่มเข้าคลังแล้ว", ["folder_scanned"] = "สแกนโฟลเดอร์แล้ว", ["about_title"] = "เกี่ยวกับ Tomos",
             ["about_desc"] = "โปรแกรมอ่านฟรี ไม่มีโฆษณา โอเพนซอร์สสำหรับ Windows 11 สร้างด้วย WinUI 3 และ Rust",
-        },
-        ["uk"] = new Dictionary<string, string>
-        {
+    };
+
+    private static Dictionary<string, string> BuildUk() => new(StringComparer.Ordinal)
+    {
             ["min_left"] = "хв залишилось", ["copy_text"] = "Копіювати абзац", ["copied_toast"] = "Скопійовано в буфер обміну", ["go_to_position"] = "Перейти до позиції", ["jump"] = "Перейти", ["export_notes"] = "Експорт нотаток (.md)", ["export_notes_done"] = "Нотатки експортовано у Markdown", ["export_all_notes"] = "Експортувати всі виділення та закладки", ["view_grid"] = "Сітка", ["view_list"] = "Список", ["sort_progress"] = "Прогрес читання", ["sort_rating"] = "Оцінка", ["sort_series"] = "Серія", ["rename"] = "Перейменувати", ["book_details"] = "Деталі та метадані", ["change_cover"] = "Змінити обкладинку", ["meta_title"] = "Назва", ["meta_author"] = "Автор", ["meta_series"] = "Серія", ["meta_rating"] = "Оцінка", ["meta_publisher"] = "Видавництво", ["meta_tags"] = "Теги (через кому)", ["meta_description"] = "Опис", ["saved_toast"] = "Зміни збережено", ["library_tools"] = "Бібліотека та дані", ["watched_folders"] = "Відстежувані теки", ["rescan_folders"] = "Пересканувати теки", ["data_folder"] = "Тека даних", ["open_folder"] = "Відкрити теку",
             ["reader_translucent"] = "Напівпрозорий фон читання",
             ["app_tagline"] = "Нативна читалка EPUB, PDF та манґи для Windows 11",
@@ -994,6 +1092,5 @@ public static class L10n
             ["supporter_store_hint"] = "Встановіть Tomos із Microsoft Store для розблокування.", ["open_store"] = "Відкрити Microsoft Store",
             ["imported_toast"] = "Додано до бібліотеки", ["folder_scanned"] = "Папку проскановано", ["about_title"] = "Про Tomos",
             ["about_desc"] = "Безкоштовна читалка без реклами з відкритим кодом для Windows 11 на WinUI 3 та Rust.",
-        },
     };
 }

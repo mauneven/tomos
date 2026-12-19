@@ -7,11 +7,11 @@ use directories::ProjectDirs;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
 
-static STATE_CACHE: OnceLock<Mutex<Option<(PathBuf, LibraryState)>>> = OnceLock::new();
+static STATE_CACHE: OnceLock<Mutex<Option<(PathBuf, Arc<LibraryState>)>>> = OnceLock::new();
 static STATE_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn lock_state_write() -> std::sync::MutexGuard<'static, ()> {
@@ -62,27 +62,31 @@ pub fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-pub fn load_state() -> LibraryState {
+pub fn load_state_shared() -> Arc<LibraryState> {
     let path = library_file();
     let cache = STATE_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = cache.lock() {
         if let Some((cached_path, cached_state)) = guard.as_ref() {
             if cached_path == &path {
-                return cached_state.clone();
+                return Arc::clone(cached_state);
             }
         }
     }
 
-    let loaded = if let Ok(raw) = fs::read_to_string(&path) {
+    let loaded = Arc::new(if let Ok(raw) = fs::read_to_string(&path) {
         serde_json::from_str::<LibraryState>(&raw).unwrap_or_default()
     } else {
         LibraryState::default()
-    };
+    });
 
     if let Ok(mut guard) = cache.lock() {
-        *guard = Some((path, loaded.clone()));
+        *guard = Some((path, Arc::clone(&loaded)));
     }
     loaded
+}
+
+pub fn load_state() -> LibraryState {
+    (*load_state_shared()).clone()
 }
 
 pub fn save_state(state: &LibraryState) -> Result<(), String> {
@@ -101,9 +105,17 @@ pub fn save_state(state: &LibraryState) -> Result<(), String> {
 
     let cache = STATE_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = cache.lock() {
-        *guard = Some((path, state.clone()));
+        *guard = Some((path, Arc::new(state.clone())));
     }
     Ok(())
+}
+
+fn push_hex_bytes(out: &mut String, bytes: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
 }
 
 fn compute_book_id(canonical_path: &str) -> String {
@@ -111,9 +123,7 @@ fn compute_book_id(canonical_path: &str) -> String {
     hasher.update(canonical_path.to_ascii_lowercase().as_bytes());
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(16);
-    for b in &digest[..8] {
-        hex.push_str(&format!("{:02x}", b));
-    }
+    push_hex_bytes(&mut hex, &digest[..8]);
     hex
 }
 
@@ -125,9 +135,7 @@ fn make_unique_id(prefix: &str, seed: &str) -> String {
     let mut hex = String::with_capacity(prefix.len() + 13);
     hex.push_str(prefix);
     hex.push('_');
-    for b in &digest[..6] {
-        hex.push_str(&format!("{:02x}", b));
-    }
+    push_hex_bytes(&mut hex, &digest[..6]);
     hex
 }
 
@@ -710,7 +718,7 @@ pub fn rename_collection(collection_id: &str, new_name: &str) -> Result<Collecti
 }
 
 pub fn export_notes_markdown(book_id: Option<&str>) -> Result<String, String> {
-    let state = load_state();
+    let state = load_state_shared();
     let mut out = String::new();
     let target_books: Vec<&BookEntry> = match book_id {
         Some(id) if !id.trim().is_empty() => state.books.iter().filter(|b| b.id == id).collect(),

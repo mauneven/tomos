@@ -10,7 +10,7 @@
   <Identity
     Name="mauneven.Tomos"
     Publisher="CN=4F8BC4C4-B921-4352-9066-F624ADB45F66"
-    Version="1.0.1.0" />
+    Version="1.0.2.0" />
 
   <mp:PhoneIdentity PhoneProductId="a1c4f9b2-6d8e-4c7a-9b3e-2f5a8c1d4e70" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 

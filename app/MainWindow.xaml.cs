@@ -34,12 +34,466 @@ public sealed partial class MainWindow : Window
     private CancellationTokenSource? _toastCts;
     private CancellationTokenSource? _searchDebounceCts;
 
-    private const int MaxCoverCacheEntries = 96;
-    private const int MaxReaderImageCacheEntries = 12;
-    private static readonly Dictionary<string, BitmapImage> CoverImageCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Queue<string> CoverImageCacheOrder = new();
-    private static readonly Dictionary<string, BitmapImage> ReaderImageCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Queue<string> ReaderImageCacheOrder = new();
+    private const int MaxCoverCacheEntries = 28;
+    private const int MaxReaderImageCacheEntries = 4;
+    private const int EagerCoverCardLimit = 24;
+
+    private sealed class LruBitmapCache
+    {
+        private readonly int _capacity;
+        private readonly Dictionary<string, LinkedListNode<(string Key, BitmapImage Image)>> _map = new(StringComparer.OrdinalIgnoreCase);
+        private readonly LinkedList<(string Key, BitmapImage Image)> _lru = new();
+
+        public LruBitmapCache(int capacity) => _capacity = capacity;
+
+        public bool TryGet(string key, out BitmapImage image)
+        {
+            if (_map.TryGetValue(key, out var node))
+            {
+                if (!ReferenceEquals(node, _lru.First))
+                {
+                    _lru.Remove(node);
+                    _lru.AddFirst(node);
+                }
+                image = node.Value.Image;
+                return true;
+            }
+            image = null!;
+            return false;
+        }
+
+        public void Put(string key, BitmapImage image)
+        {
+            if (_map.TryGetValue(key, out var existing))
+            {
+                _lru.Remove(existing);
+                existing.Value = (key, image);
+                _lru.AddFirst(existing);
+                return;
+            }
+
+            while (_map.Count >= _capacity && _lru.Last is not null)
+            {
+                var oldest = _lru.Last;
+                _lru.RemoveLast();
+                _map.Remove(oldest.Value.Key);
+            }
+
+            var node = new LinkedListNode<(string, BitmapImage)>((key, image));
+            _lru.AddFirst(node);
+            _map[key] = node;
+        }
+
+        public void Clear()
+        {
+            _map.Clear();
+            _lru.Clear();
+        }
+    }
+
+    private static readonly LruBitmapCache CoverImageCache = new(MaxCoverCacheEntries);
+    private static readonly LruBitmapCache ReaderImageCache = new(MaxReaderImageCacheEntries);
+    private static readonly Dictionary<string, BitmapImage> AssetLogoCache = new(StringComparer.Ordinal);
+
+    private static readonly SolidColorBrush BrushWhite = new(Colors.White);
+    private static readonly SolidColorBrush BrushWhiteMuted = new(Color.FromArgb(200, 255, 255, 255));
+    private static readonly SolidColorBrush BrushBadgePillBg = new(Color.FromArgb(196, 16, 16, 22));
+    private static readonly SolidColorBrush BrushFavoriteRed = new(Color.FromArgb(255, 232, 82, 102));
+    private static readonly SolidColorBrush BrushStarGold = new(Color.FromArgb(255, 245, 180, 50));
+    private static readonly FontFamily GeorgiaFontFamily = new("Georgia");
+    private static readonly FontFamily MonoFontFamily = new("Cascadia Mono");
+    private static readonly LinearGradientBrush[] CoverPlaceholderBrushes = BuildCoverPlaceholderBrushes();
+
+    private static LinearGradientBrush[] BuildCoverPlaceholderBrushes()
+    {
+        var palettes = new (Color A, Color B)[]
+        {
+            (Color.FromArgb(255, 138, 62, 46),  Color.FromArgb(255, 62, 26, 22)),
+            (Color.FromArgb(255, 42, 86, 118),  Color.FromArgb(255, 20, 42, 66)),
+            (Color.FromArgb(255, 48, 102, 78),  Color.FromArgb(255, 22, 52, 42)),
+            (Color.FromArgb(255, 96, 62, 126),  Color.FromArgb(255, 46, 26, 68)),
+            (Color.FromArgb(255, 146, 98, 42),  Color.FromArgb(255, 76, 46, 18)),
+            (Color.FromArgb(255, 64, 74, 92),   Color.FromArgb(255, 30, 36, 48)),
+        };
+        var result = new LinearGradientBrush[palettes.Length];
+        for (int i = 0; i < palettes.Length; i++)
+        {
+            result[i] = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = palettes[i].A, Offset = 0.0 },
+                    new GradientStop { Color = palettes[i].B, Offset = 1.0 }
+                }
+            };
+        }
+        return result;
+    }
+
+    private static BitmapImage GetCachedAssetLogo(string uri, int decodeLogicalWidth)
+    {
+        string key = $"{uri}|{decodeLogicalWidth}";
+        if (AssetLogoCache.TryGetValue(key, out var cached))
+            return cached;
+        var bmp = new BitmapImage
+        {
+            DecodePixelType = DecodePixelType.Logical,
+            DecodePixelWidth = decodeLogicalWidth,
+            UriSource = new Uri(uri)
+        };
+        AssetLogoCache[key] = bmp;
+        return bmp;
+    }
+
+    // ==================== DEFERRED LAZY VISUAL SUBTREES (Zero Frame-1 Cost!) ====================
+
+    private ReaderOverlayView? _readerView;
+
+    private Grid? ReaderOverlay => _readerView?.ReaderOverlayRoot;
+    private RowDefinition ReaderTopBarRow => _readerView!.ReaderTopBarRow;
+    private Grid ReaderTopBar => _readerView!.ReaderTopBar;
+    private Grid ReaderDragRegion => _readerView!.ReaderDragRegion;
+    private Button ReaderBackBtn => _readerView!.ReaderBackBtn;
+    private TextBlock ReaderBackLabel => _readerView!.ReaderBackLabel;
+    private TextBlock ReaderBookTitleText => _readerView!.ReaderBookTitleText;
+    private TextBlock ReaderSubtitleText => _readerView!.ReaderSubtitleText;
+    private ToggleButton ReaderTocBtn => _readerView!.ReaderTocBtn;
+    private ToggleButton ReaderSearchBtn => _readerView!.ReaderSearchBtn;
+    private Button ReaderQuickBookmarkBtn => _readerView!.ReaderQuickBookmarkBtn;
+    private FontIcon ReaderQuickBookmarkIcon => _readerView!.ReaderQuickBookmarkIcon;
+    private ToggleButton ReaderBookmarksBtn => _readerView!.ReaderBookmarksBtn;
+    private ToggleButton ReaderHighlightsBtn => _readerView!.ReaderHighlightsBtn;
+    private Button ReaderAppearanceBtn => _readerView!.ReaderAppearanceBtn;
+    private Button ReaderFullscreenBtn => _readerView!.ReaderFullscreenBtn;
+    private FontIcon ReaderFullscreenIcon => _readerView!.ReaderFullscreenIcon;
+    private ColumnDefinition ReaderDrawerColumn => _readerView!.ReaderDrawerColumn;
+    private Grid ReaderSurfaceGrid => _readerView!.ReaderSurfaceGrid;
+    private ProgressBar ReaderLiveProgressBar => _readerView!.ReaderLiveProgressBar;
+    private ProgressRing ReaderProgressRing => _readerView!.ReaderProgressRing;
+    private ScrollViewer? EpubScrollViewer => _readerView?.EpubScrollViewer;
+    private StackPanel EpubColumnContainer => _readerView!.EpubColumnContainer;
+    private StackPanel EpubBlocksPanel => _readerView!.EpubBlocksPanel;
+    private Button EpubPrevChapterFooterBtn => _readerView!.EpubPrevChapterFooterBtn;
+    private Button EpubNextChapterFooterBtn => _readerView!.EpubNextChapterFooterBtn;
+    private Grid? PdfReaderContainer => _readerView?.PdfReaderContainer;
+    private ScrollViewer PdfScrollViewer => _readerView!.PdfScrollViewer;
+    private StackPanel PdfPagesHost => _readerView!.PdfPagesHost;
+    private Border PdfTintOverlay => _readerView!.PdfTintOverlay;
+    private Grid? MangaReaderContainer => _readerView?.MangaReaderContainer;
+    private ScrollViewer MangaScrollViewer => _readerView!.MangaScrollViewer;
+    private StackPanel MangaPagesHost => _readerView!.MangaPagesHost;
+    private Border? ReaderDrawerBorder => _readerView?.ReaderDrawerBorder;
+    private TextBlock ReaderDrawerTitleText => _readerView!.ReaderDrawerTitleText;
+    private Button ReaderExportNotesBtn => _readerView!.ReaderExportNotesBtn;
+    private AutoSuggestBox BookSearchInput => _readerView!.BookSearchInput;
+    private StackPanel ReaderDrawerListPanel => _readerView!.ReaderDrawerListPanel;
+    private Grid ReaderBottomBar => _readerView!.ReaderBottomBar;
+    private Button ReaderPrevBtn => _readerView!.ReaderPrevBtn;
+    private Button ReaderNextBtn => _readerView!.ReaderNextBtn;
+    private Slider ReaderProgressSlider => _readerView!.ReaderProgressSlider;
+    private StackPanel ReaderZoomPanel => _readerView!.ReaderZoomPanel;
+    private TextBlock ReaderZoomText => _readerView!.ReaderZoomText;
+    private Button ReaderGoToBtn => _readerView!.ReaderGoToBtn;
+    private TextBlock ReaderPositionText => _readerView!.ReaderPositionText;
+
+    private Border? ContinueHeroCard;
+    private Border ContinueCoverBorder = null!;
+    private Image ContinueCoverPlaceholder = null!;
+    private Image ContinueCoverImage = null!;
+    private TextBlock ContinueSectionLabel = null!;
+    private TextBlock ContinueTitleText = null!;
+    private TextBlock ContinueAuthorText = null!;
+    private ProgressBar ContinueProgressBar = null!;
+    private TextBlock ContinueMetaText = null!;
+    private TextBlock ContinueResumeLabel = null!;
+
+    private Border? EmptyLibraryState;
+    private TextBlock EmptyLibraryTitle = null!;
+    private TextBlock EmptyLibraryDesc = null!;
+    private TextBlock EmptyAddBooksLabel = null!;
+    private TextBlock EmptyScanFolderLabel = null!;
+
+    private StackPanel? BooksListPanel;
+    private ScrollViewer? SettingsScrollViewer;
+    private StackPanel SettingsContentPanel = null!;
+    private InfoBar? ToastBar;
+
+    private void EnsureContinueHeroLoaded()
+    {
+        if (ContinueHeroCard is not null) return;
+        var ui = GetUiPalette();
+
+        ContinueCoverPlaceholder = new Image
+        {
+            Source = GetCachedAssetLogo("ms-appx:///Assets/Store/Square150x150Logo.png", 34),
+            Width = 34,
+            Height = 34,
+            Opacity = 0.88,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ContinueCoverImage = new Image { Stretch = Stretch.UniformToFill };
+        var coverGrid = new Grid();
+        coverGrid.Children.Add(ContinueCoverPlaceholder);
+        coverGrid.Children.Add(ContinueCoverImage);
+
+        ContinueCoverBorder = new Border
+        {
+            Width = 74,
+            Height = 106,
+            CornerRadius = new CornerRadius(6),
+            Background = ui.SubtleBg,
+            BorderBrush = ui.CardBorder,
+            BorderThickness = new Thickness(1),
+            Child = coverGrid
+        };
+
+        ContinueSectionLabel = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = GetAccentTextBrush(IsAppDarkTheme)
+        };
+        ContinueTitleText = new TextBlock
+        {
+            FontSize = 18,
+            FontWeight = FontWeights.SemiBold,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        ContinueAuthorText = new TextBlock
+        {
+            FontSize = 13,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        ContinueProgressBar = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Width = 280 };
+        ContinueMetaText = new TextBlock
+        {
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"]
+        };
+        var progStack = new StackPanel
+        {
+            Spacing = 4,
+            Margin = new Thickness(0, 6, 0, 0),
+            MaxWidth = 360,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Children = { ContinueProgressBar, ContinueMetaText }
+        };
+        var infoStack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 4,
+            Children = { ContinueSectionLabel, ContinueTitleText, ContinueAuthorText, progStack }
+        };
+
+        ContinueResumeLabel = new TextBlock
+        {
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var resumeBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            VerticalAlignment = VerticalAlignment.Center,
+            Height = 36,
+            Padding = new Thickness(16, 0, 16, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 7,
+                Children = { new FontIcon { Glyph = "\uE736", FontSize = 13 }, ContinueResumeLabel }
+            }
+        };
+        resumeBtn.Click += ContinueResumeBtn_Click;
+
+        var layout = new Grid { ColumnSpacing = 16 };
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(ContinueCoverBorder, 0);
+        Grid.SetColumn(infoStack, 1);
+        Grid.SetColumn(resumeBtn, 2);
+        layout.Children.Add(ContinueCoverBorder);
+        layout.Children.Add(infoStack);
+        layout.Children.Add(resumeBtn);
+
+        ContinueHeroCard = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(16, 14, 16, 14),
+            Background = ui.CardBg,
+            BorderBrush = ui.CardBorder,
+            BorderThickness = new Thickness(1),
+            Child = layout
+        };
+        ContinueHeroSlot.Children.Add(ContinueHeroCard);
+        ApplyContinueHeroLocalization();
+        ApplyContinueHeroTheme(ui, IsAppDarkTheme);
+    }
+
+    private void EnsureEmptyLibraryStateLoaded()
+    {
+        if (EmptyLibraryState is not null) return;
+        var ui = GetUiPalette();
+
+        EmptyLibraryTitle = new TextBlock
+        {
+            Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"],
+            TextAlignment = TextAlignment.Center
+        };
+        EmptyLibraryDesc = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center
+        };
+        EmptyAddBooksLabel = new TextBlock();
+        EmptyScanFolderLabel = new TextBlock();
+
+        var addBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            CornerRadius = new CornerRadius(6),
+            Height = 34,
+            Padding = new Thickness(14, 0, 14, 0),
+            Content = EmptyAddBooksLabel
+        };
+        addBtn.Click += AddBooksButton_Click;
+
+        var scanBtn = new Button
+        {
+            CornerRadius = new CornerRadius(6),
+            Height = 34,
+            Padding = new Thickness(14, 0, 14, 0),
+            Content = EmptyScanFolderLabel
+        };
+        scanBtn.Click += ScanFolderButton_Click;
+
+        var stack = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Spacing = 12,
+            MaxWidth = 460,
+            Children =
+            {
+                new Image
+                {
+                    Source = GetCachedAssetLogo("ms-appx:///Assets/Store/Square150x150Logo.png", 56),
+                    Width = 56,
+                    Height = 56,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                },
+                EmptyLibraryTitle,
+                EmptyLibraryDesc,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Spacing = 8,
+                    Margin = new Thickness(0, 6, 0, 0),
+                    Children = { addBtn, scanBtn }
+                }
+            }
+        };
+
+        EmptyLibraryState = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(36, 48, 36, 48),
+            Background = ui.CardBg,
+            BorderBrush = ui.CardBorder,
+            BorderThickness = new Thickness(1),
+            Child = stack
+        };
+        EmptyStateSlot.Children.Add(EmptyLibraryState);
+        ApplyEmptyStateLocalization();
+        ApplyEmptyStateTheme(ui);
+    }
+
+    private void EnsureBooksListPanelLoaded()
+    {
+        if (BooksListPanel is not null) return;
+        BooksListPanel = new StackPanel { Spacing = 6 };
+        BooksListSlot.Children.Add(BooksListPanel);
+    }
+
+    private void EnsureSettingsLoaded()
+    {
+        if (SettingsScrollViewer is not null) return;
+        SettingsContentPanel = new StackPanel
+        {
+            Spacing = 18,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        SettingsScrollViewer = new ScrollViewer
+        {
+            Visibility = Visibility.Collapsed,
+            Padding = new Thickness(28, 22, 28, 36),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = SettingsContentPanel
+        };
+        WorkspaceHostGrid.Children.Add(SettingsScrollViewer);
+    }
+
+    private void EnsureToastBarLoaded()
+    {
+        if (ToastBar is not null) return;
+        ToastBar = new InfoBar
+        {
+            IsOpen = false,
+            IsClosable = true,
+            Severity = InfoBarSeverity.Informational,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 22),
+            MaxWidth = 520
+        };
+        Canvas.SetZIndex(ToastBar, 100);
+        RootGrid.Children.Add(ToastBar);
+    }
+
+    private void EnsureReaderOverlayLoaded()
+    {
+        if (_readerView is not null) return;
+        _readerView = new ReaderOverlayView(this);
+        RootGrid.Children.Add(_readerView);
+        ApplyReaderLocalization();
+    }
+
+    private void EnsureEpubCanvasLoaded()
+    {
+        EnsureReaderOverlayLoaded();
+        _readerView!.EnsureEpubCanvasLoaded();
+    }
+
+    private void EnsurePdfCanvasLoaded()
+    {
+        EnsureReaderOverlayLoaded();
+        _readerView!.EnsurePdfCanvasLoaded();
+    }
+
+    private void EnsureMangaCanvasLoaded()
+    {
+        EnsureReaderOverlayLoaded();
+        _readerView!.EnsureMangaCanvasLoaded();
+    }
+
+    private void EnsureReaderDrawerLoaded()
+    {
+        EnsureReaderOverlayLoaded();
+        if (ReaderDrawerBorder is not null) return;
+        _readerView!.EnsureDrawerLoaded();
+        if (BookSearchInput is not null)
+            BookSearchInput.PlaceholderText = L10n.Get("search_book_placeholder");
+        if (ReaderExportNotesBtn is not null)
+            ToolTipService.SetToolTip(ReaderExportNotesBtn, L10n.Get("export_notes"));
+        ApplyReaderPaperTheme();
+    }
 
     public MainWindow()
     {
@@ -57,17 +511,11 @@ public sealed partial class MainWindow : Window
                 MemoryHelper.TrimMemory(aggressive: true);
         };
 
-        // Defer library load & startup working-set trim until AFTER first frame paints!
+        // Consume prefetched library immediately after first frame paints!
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
         {
             if (_isWindowClosed) return;
             _ = LoadLibraryAndInitAsync();
-        });
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(3500);
-            if (!_isWindowClosed)
-                MemoryHelper.TrimMemory(aggressive: true);
         });
     }
 
@@ -99,10 +547,46 @@ public sealed partial class MainWindow : Window
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
         _isWindowClosed = true;
+        MemoryHelper.CancelScheduledTrim();
         _toastCts?.Cancel();
         _searchDebounceCts?.Cancel();
         SaveActiveReadingProgressSync(blocking: true);
         DisposeReaderState();
+    }
+
+    private void ApplyContinueHeroLocalization()
+    {
+        if (ContinueHeroCard is null) return;
+        ContinueSectionLabel.Text = L10n.Get("continue_reading").ToUpperInvariant();
+        ContinueResumeLabel.Text = L10n.Get("resume");
+    }
+
+    private void ApplyEmptyStateLocalization()
+    {
+        if (EmptyLibraryState is null) return;
+        EmptyLibraryTitle.Text = L10n.Get("empty_library_title");
+        EmptyLibraryDesc.Text = L10n.Get("empty_library_desc");
+        EmptyAddBooksLabel.Text = L10n.Get("add_books");
+        EmptyScanFolderLabel.Text = L10n.Get("scan_folder");
+    }
+
+    private void ApplyReaderLocalization()
+    {
+        if (ReaderOverlay is null) return;
+        ReaderBackLabel.Text = L10n.Get("nav_library");
+        ToolTipService.SetToolTip(ReaderTocBtn, L10n.Get("toc"));
+        ToolTipService.SetToolTip(ReaderSearchBtn, L10n.Get("search_in_book"));
+        ToolTipService.SetToolTip(ReaderQuickBookmarkBtn, L10n.Get("add_bookmark"));
+        ToolTipService.SetToolTip(ReaderBookmarksBtn, L10n.Get("bookmarks"));
+        ToolTipService.SetToolTip(ReaderHighlightsBtn, L10n.Get("highlights"));
+        ToolTipService.SetToolTip(ReaderAppearanceBtn, L10n.Get("appearance"));
+        ToolTipService.SetToolTip(ReaderFullscreenBtn, L10n.Get("fullscreen"));
+        ToolTipService.SetToolTip(ReaderGoToBtn, L10n.Get("go_to_position"));
+        if (ReaderDrawerBorder is not null)
+        {
+            BookSearchInput.PlaceholderText = L10n.Get("search_book_placeholder");
+            ToolTipService.SetToolTip(ReaderExportNotesBtn, L10n.Get("export_notes"));
+        }
     }
 
     private void ApplyLocalization()
@@ -120,30 +604,16 @@ public sealed partial class MainWindow : Window
         NavCollectionsHeader.Text = L10n.Get("nav_collections").ToUpperInvariant();
         NavSettingsLabel.Text = L10n.Get("nav_settings");
 
-        ContinueSectionLabel.Text = L10n.Get("continue_reading").ToUpperInvariant();
-        ContinueResumeLabel.Text = L10n.Get("resume");
+        ApplyContinueHeroLocalization();
 
         FilterAllBtn.Content = L10n.Get("filter_all");
         FilterEpubBtn.Content = L10n.Get("filter_epub");
         FilterPdfBtn.Content = L10n.Get("filter_pdf");
         FilterCbzBtn.Content = L10n.Get("filter_cbz");
 
-        EmptyLibraryTitle.Text = L10n.Get("empty_library_title");
-        EmptyLibraryDesc.Text = L10n.Get("empty_library_desc");
-        EmptyAddBooksLabel.Text = L10n.Get("add_books");
-        EmptyScanFolderLabel.Text = L10n.Get("scan_folder");
+        ApplyEmptyStateLocalization();
+        ApplyReaderLocalization();
 
-        ReaderBackLabel.Text = L10n.Get("nav_library");
-        BookSearchInput.PlaceholderText = L10n.Get("search_book_placeholder");
-        ToolTipService.SetToolTip(ReaderTocBtn, L10n.Get("toc"));
-        ToolTipService.SetToolTip(ReaderSearchBtn, L10n.Get("search_in_book"));
-        ToolTipService.SetToolTip(ReaderQuickBookmarkBtn, L10n.Get("add_bookmark"));
-        ToolTipService.SetToolTip(ReaderBookmarksBtn, L10n.Get("bookmarks"));
-        ToolTipService.SetToolTip(ReaderHighlightsBtn, L10n.Get("highlights"));
-        ToolTipService.SetToolTip(ReaderAppearanceBtn, L10n.Get("appearance"));
-        ToolTipService.SetToolTip(ReaderFullscreenBtn, L10n.Get("fullscreen"));
-        ToolTipService.SetToolTip(ReaderExportNotesBtn, L10n.Get("export_notes"));
-        ToolTipService.SetToolTip(ReaderGoToBtn, L10n.Get("go_to_position"));
         ToolTipService.SetToolTip(ViewGridBtn, L10n.Get("view_grid"));
         ToolTipService.SetToolTip(ViewListBtn, L10n.Get("view_list"));
         ToolTipService.SetToolTip(NewCollectionButton, L10n.Get("new_collection"));
@@ -185,21 +655,35 @@ public sealed partial class MainWindow : Window
 
     private async Task LoadLibraryAndInitAsync()
     {
-        await ReloadLibraryAsync();
-
-        // If launched by double-clicking an .epub/.pdf/.cbz file, import & open it directly!
-        if (!string.IsNullOrWhiteSpace(App.InitialOpenFilePath) && File.Exists(App.InitialOpenFilePath))
+        try
         {
-            var (book, err) = await CoreBridge.ImportBookAsync(App.InitialOpenFilePath);
-            if (book is not null)
+            var (state, err) = await App.ConsumePrefetchedLibraryAsync();
+            if (_isWindowClosed) return;
+            ApplyLoadedLibraryState(state, err);
+
+            // If launched by double-clicking an .epub/.pdf/.cbz file, import & open it directly!
+            if (!string.IsNullOrWhiteSpace(App.InitialOpenFilePath) && File.Exists(App.InitialOpenFilePath))
             {
-                await ReloadLibraryAsync();
-                await OpenBookInReaderAsync(book);
+                var (book, impErr) = await CoreBridge.ImportBookAsync(App.InitialOpenFilePath);
+                if (book is not null)
+                {
+                    await ReloadLibraryAsync();
+                    await OpenBookInReaderAsync(book);
+                }
+                else if (!string.IsNullOrWhiteSpace(impErr))
+                {
+                    ShowToast(impErr, InfoBarSeverity.Error);
+                }
             }
-            else if (!string.IsNullOrWhiteSpace(err))
-            {
-                ShowToast(err, InfoBarSeverity.Error);
-            }
+        }
+        catch (Exception ex)
+        {
+            App.LogDiagnostic($"LoadLibraryAndInitAsync error: {ex}");
+        }
+        finally
+        {
+            if (!_isWindowClosed)
+                MemoryHelper.ScheduleTrim(() => _isWindowClosed, delayMs: 1800, aggressive: true);
         }
     }
 
@@ -207,6 +691,11 @@ public sealed partial class MainWindow : Window
     {
         var (state, err) = await CoreBridge.GetLibraryAsync();
         if (_isWindowClosed) return;
+        ApplyLoadedLibraryState(state, err);
+    }
+
+    private void ApplyLoadedLibraryState(LibraryStateDto? state, string? err)
+    {
         if (state is not null)
         {
             _library = state;
@@ -224,11 +713,12 @@ public sealed partial class MainWindow : Window
 
     private void ShowToast(string message, InfoBarSeverity severity = InfoBarSeverity.Informational, int durationMs = 3000)
     {
+        EnsureToastBarLoaded();
         _toastCts?.Cancel();
         _toastCts = new CancellationTokenSource();
         var token = _toastCts.Token;
 
-        ToastBar.Message = message;
+        ToastBar!.Message = message;
         ToastBar.Severity = severity;
         ToastBar.IsOpen = true;
 
@@ -239,7 +729,7 @@ public sealed partial class MainWindow : Window
                 await Task.Delay(durationMs, token);
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!token.IsCancellationRequested)
+                    if (!token.IsCancellationRequested && ToastBar is not null)
                         ToastBar.IsOpen = false;
                 });
             }
@@ -263,18 +753,28 @@ public sealed partial class MainWindow : Window
 
     private void SwitchSection(string section)
     {
+        bool wasSettings = _activeSection == "settings";
         _activeSection = section;
         UpdateNavAndFilterVisuals();
 
         if (section == "settings")
         {
+            EnsureSettingsLoaded();
             LibraryPageGrid.Visibility = Visibility.Collapsed;
-            SettingsScrollViewer.Visibility = Visibility.Visible;
+            SettingsScrollViewer!.Visibility = Visibility.Visible;
             RenderSettingsPage();
         }
         else
         {
-            SettingsScrollViewer.Visibility = Visibility.Collapsed;
+            if (SettingsScrollViewer is not null)
+            {
+                SettingsScrollViewer.Visibility = Visibility.Collapsed;
+                if (wasSettings && SettingsContentPanel is not null && SettingsContentPanel.Children.Count > 0)
+                {
+                    MemoryHelper.DetachImagesRecursive(SettingsContentPanel);
+                    SettingsContentPanel.Children.Clear();
+                }
+            }
             LibraryPageGrid.Visibility = Visibility.Visible;
             RenderBookshelf();
         }
@@ -611,7 +1111,9 @@ public sealed partial class MainWindow : Window
 
         if (_continueBook is not null)
         {
-            ContinueHeroCard.Visibility = Visibility.Visible;
+            EnsureContinueHeroLoaded();
+            ContinueHeroSlot.Visibility = Visibility.Visible;
+            ContinueHeroCard!.Visibility = Visibility.Visible;
             ContinueTitleText.Text = _continueBook.Title;
             ContinueAuthorText.Text = string.IsNullOrWhiteSpace(_continueBook.Series)
                 ? _continueBook.Author
@@ -627,7 +1129,7 @@ public sealed partial class MainWindow : Window
 
             if (!string.IsNullOrWhiteSpace(_continueBook.CoverPath) && File.Exists(_continueBook.CoverPath))
             {
-                ContinueCoverImage.Source = LoadBoundedImage(_continueBook.CoverPath, 220);
+                ContinueCoverImage.Source = LoadBoundedImage(_continueBook.CoverPath, 74);
                 ContinueCoverPlaceholder.Visibility = Visibility.Collapsed;
             }
             else
@@ -636,37 +1138,60 @@ public sealed partial class MainWindow : Window
                 ContinueCoverPlaceholder.Visibility = Visibility.Visible;
             }
         }
-        else
+        else if (ContinueHeroCard is not null)
         {
+            ContinueCoverImage.Source = null;
             ContinueHeroCard.Visibility = Visibility.Collapsed;
+            ContinueHeroSlot.Visibility = Visibility.Collapsed;
         }
 
-        BooksGridView.Items.Clear();
-        BooksListPanel.Children.Clear();
+        if (BooksGridView.Items.Count > 0)
+        {
+            MemoryHelper.DetachImagesRecursive(BooksGridView);
+            BooksGridView.Items.Clear();
+        }
+        if (BooksListPanel is not null && BooksListPanel.Children.Count > 0)
+        {
+            MemoryHelper.DetachImagesRecursive(BooksListPanel);
+            BooksListPanel.Children.Clear();
+        }
+
         if (list.Count == 0)
         {
             BooksGridView.Visibility = Visibility.Collapsed;
-            BooksListPanel.Visibility = Visibility.Collapsed;
-            EmptyLibraryState.Visibility = Visibility.Visible;
+            BooksListSlot.Visibility = Visibility.Collapsed;
+            if (BooksListPanel is not null) BooksListPanel.Visibility = Visibility.Collapsed;
+            EnsureEmptyLibraryStateLoaded();
+            EmptyStateSlot.Visibility = Visibility.Visible;
+            EmptyLibraryState!.Visibility = Visibility.Visible;
             EmptyLibraryTitle.Text = _library.Books.Count == 0 ? L10n.Get("empty_library_title") : headerTitle;
             EmptyLibraryDesc.Text = _library.Books.Count == 0 ? L10n.Get("empty_library_desc") : L10n.Get("empty_section");
             return;
         }
 
-        EmptyLibraryState.Visibility = Visibility.Collapsed;
+        EmptyStateSlot.Visibility = Visibility.Collapsed;
+        if (EmptyLibraryState is not null)
+            EmptyLibraryState.Visibility = Visibility.Collapsed;
+
         if (_viewMode == "list")
         {
             BooksGridView.Visibility = Visibility.Collapsed;
-            BooksListPanel.Visibility = Visibility.Visible;
-            foreach (var book in list)
-                BooksListPanel.Children.Add(BuildBookListRow(book));
+            EnsureBooksListPanelLoaded();
+            BooksListSlot.Visibility = Visibility.Visible;
+            if (BooksListPanel is not null)
+            {
+                BooksListPanel.Visibility = Visibility.Visible;
+                for (int i = 0; i < list.Count; i++)
+                    BooksListPanel.Children.Add(BuildBookListRow(list[i], eagerCover: i < EagerCoverCardLimit));
+            }
         }
         else
         {
-            BooksListPanel.Visibility = Visibility.Collapsed;
+            BooksListSlot.Visibility = Visibility.Collapsed;
+            if (BooksListPanel is not null) BooksListPanel.Visibility = Visibility.Collapsed;
             BooksGridView.Visibility = Visibility.Visible;
-            foreach (var book in list)
-                BooksGridView.Items.Add(BuildBookCard(book));
+            for (int i = 0; i < list.Count; i++)
+                BooksGridView.Items.Add(BuildBookCard(list[i], eagerCover: i < EagerCoverCardLimit));
         }
     }
 
@@ -688,7 +1213,41 @@ public sealed partial class MainWindow : Window
         return $"{mins / 60}h {mins % 60}m";
     }
 
-    private Border BuildBookListRow(BookEntryDto book)
+    private static void AttachLazyCoverHydration(Image img, string coverPath, int logicalDecodeWidth, bool eager)
+    {
+        if (eager)
+        {
+            img.Source = LoadBoundedImage(coverPath, logicalDecodeWidth);
+        }
+        img.EffectiveViewportChanged += (_, args) =>
+        {
+            double distY = Math.Abs(args.BringIntoViewDistanceY);
+            if (distY <= 450.0)
+            {
+                if (img.Source is null)
+                    img.Source = LoadBoundedImage(coverPath, logicalDecodeWidth);
+            }
+            else if (distY > 1400.0 && img.Source is not null)
+            {
+                img.Source = null;
+            }
+        };
+    }
+
+    private void AttachLazyBookContextMenu(FrameworkElement target, BookEntryDto book)
+    {
+        target.ContextRequested += (sender, args) =>
+        {
+            var menu = BuildBookContextMenu(book);
+            if (args.TryGetPosition(target, out var pt))
+                menu.ShowAt(target, pt);
+            else
+                menu.ShowAt(target);
+            args.Handled = true;
+        };
+    }
+
+    private Border BuildBookListRow(BookEntryDto book, bool eagerCover)
     {
         var ui = GetUiPalette();
         var grid = new Grid { ColumnSpacing = 14 };
@@ -707,13 +1266,15 @@ public sealed partial class MainWindow : Window
         };
         if (!string.IsNullOrWhiteSpace(book.CoverPath) && File.Exists(book.CoverPath))
         {
-            thumb.Child = new Image { Source = LoadBoundedImage(book.CoverPath, 110), Stretch = Stretch.UniformToFill };
+            var thumbImg = new Image { Stretch = Stretch.UniformToFill };
+            AttachLazyCoverHydration(thumbImg, book.CoverPath, 42, eagerCover);
+            thumb.Child = thumbImg;
         }
         else
         {
             thumb.Child = new Image
             {
-                Source = new BitmapImage(new Uri("ms-appx:///Assets/Store/Square150x150Logo.png")),
+                Source = GetCachedAssetLogo("ms-appx:///Assets/Store/Square150x150Logo.png", 24),
                 Width = 24, Height = 24,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -739,7 +1300,7 @@ public sealed partial class MainWindow : Window
             {
                 Glyph = "\uEB52",
                 FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromArgb(255, 232, 82, 102)),
+                Foreground = BrushFavoriteRed,
                 VerticalAlignment = VerticalAlignment.Center
             });
         }
@@ -816,11 +1377,11 @@ public sealed partial class MainWindow : Window
         rowCard.PointerExited += (_, _) =>
             rowCard.Background = GetUiPalette().CardBg;
         rowCard.Tapped += async (_, _) => await OpenBookInReaderAsync(book);
-        rowCard.ContextFlyout = BuildBookContextMenu(book);
+        AttachLazyBookContextMenu(rowCard, book);
         return rowCard;
     }
 
-    private Border BuildBookCard(BookEntryDto book)
+    private Border BuildBookCard(BookEntryDto book, bool eagerCover)
     {
         var ui = GetUiPalette();
         var coverGrid = new Grid { Width = 156, Height = 224 };
@@ -836,26 +1397,14 @@ public sealed partial class MainWindow : Window
 
         if (!string.IsNullOrWhiteSpace(book.CoverPath) && File.Exists(book.CoverPath))
         {
-            coverGrid.Children.Add(new Image
-            {
-                Source = LoadBoundedImage(book.CoverPath, 320),
-                Stretch = Stretch.UniformToFill
-            });
+            var covImg = new Image { Stretch = Stretch.UniformToFill };
+            AttachLazyCoverHydration(covImg, book.CoverPath, 156, eagerCover);
+            coverGrid.Children.Add(covImg);
         }
         else
         {
-            // Editorial hardcover placeholder with the crisp new Tomos emblem
-            var palette = PickCoverPalette(book.Id);
-            coverBorder.Background = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(1, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = palette.A, Offset = 0.0 },
-                    new GradientStop { Color = palette.B, Offset = 1.0 }
-                }
-            };
+            // Editorial hardcover placeholder with cached gradient brush & logo
+            coverBorder.Background = PickCoverPlaceholderBrush(book.Id);
             var typo = new StackPanel
             {
                 VerticalAlignment = VerticalAlignment.Center,
@@ -864,7 +1413,7 @@ public sealed partial class MainWindow : Window
             };
             typo.Children.Add(new Image
             {
-                Source = new BitmapImage(new Uri("ms-appx:///Assets/Store/Square150x150Logo.png")),
+                Source = GetCachedAssetLogo("ms-appx:///Assets/Store/Square150x150Logo.png", 34),
                 Width = 34,
                 Height = 34,
                 Opacity = 0.9,
@@ -873,10 +1422,10 @@ public sealed partial class MainWindow : Window
             typo.Children.Add(new TextBlock
             {
                 Text = book.Title,
-                FontFamily = new FontFamily("Georgia"),
+                FontFamily = GeorgiaFontFamily,
                 FontSize = 14.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Colors.White),
+                Foreground = BrushWhite,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 MaxLines = 4,
@@ -886,7 +1435,7 @@ public sealed partial class MainWindow : Window
             {
                 Text = book.Author,
                 FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)),
+                Foreground = BrushWhiteMuted,
                 TextAlignment = TextAlignment.Center,
                 MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -902,13 +1451,13 @@ public sealed partial class MainWindow : Window
             Margin = new Thickness(8),
             Padding = new Thickness(6, 2, 6, 2),
             CornerRadius = new CornerRadius(5),
-            Background = new SolidColorBrush(Color.FromArgb(196, 16, 16, 22)),
+            Background = BrushBadgePillBg,
             Child = new TextBlock
             {
                 Text = book.Format.ToUpperInvariant(),
                 FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Colors.White)
+                Foreground = BrushWhite
             }
         });
 
@@ -922,12 +1471,12 @@ public sealed partial class MainWindow : Window
                 Margin = new Thickness(8),
                 Width = 24, Height = 24,
                 CornerRadius = new CornerRadius(12),
-                Background = new SolidColorBrush(Color.FromArgb(196, 16, 16, 22)),
+                Background = BrushBadgePillBg,
                 Child = new FontIcon
                 {
                     Glyph = "\uEB52",
                     FontSize = 11,
-                    Foreground = new SolidColorBrush(Color.FromArgb(255, 232, 82, 102)),
+                    Foreground = BrushFavoriteRed,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 }
@@ -996,7 +1545,7 @@ public sealed partial class MainWindow : Window
         card.PointerExited += (_, _) =>
             card.Background = BrushTransparent;
         card.Tapped += async (_, _) => await OpenBookInReaderAsync(book);
-        card.ContextFlyout = BuildBookContextMenu(book);
+        AttachLazyBookContextMenu(card, book);
 
         return card;
     }
@@ -1090,19 +1639,10 @@ public sealed partial class MainWindow : Window
         return menu;
     }
 
-    private static (Color A, Color B) PickCoverPalette(string id)
+    private static LinearGradientBrush PickCoverPlaceholderBrush(string id)
     {
-        int hash = Math.Abs(id.GetHashCode(StringComparison.Ordinal));
-        var palettes = new (Color, Color)[]
-        {
-            (Color.FromArgb(255, 138, 62, 46),  Color.FromArgb(255, 62, 26, 22)),
-            (Color.FromArgb(255, 42, 86, 118),  Color.FromArgb(255, 20, 42, 66)),
-            (Color.FromArgb(255, 48, 102, 78),  Color.FromArgb(255, 22, 52, 42)),
-            (Color.FromArgb(255, 96, 62, 126),  Color.FromArgb(255, 46, 26, 68)),
-            (Color.FromArgb(255, 146, 98, 42),  Color.FromArgb(255, 76, 46, 18)),
-            (Color.FromArgb(255, 64, 74, 92),   Color.FromArgb(255, 30, 36, 48)),
-        };
-        return palettes[hash % palettes.Length];
+        int hash = id.GetHashCode(StringComparison.Ordinal) & 0x7FFFFFFF;
+        return CoverPlaceholderBrushes[hash % CoverPlaceholderBrushes.Length];
     }
 
     private async Task OpenBookDetailsDialogAsync(BookEntryDto book)
@@ -1125,8 +1665,8 @@ public sealed partial class MainWindow : Window
             var covImg = new Image
             {
                 Source = (!string.IsNullOrWhiteSpace(book.CoverPath) && File.Exists(book.CoverPath))
-                    ? LoadBoundedImage(book.CoverPath, 200)
-                    : new BitmapImage(new Uri("ms-appx:///Assets/Store/Square150x150Logo.png")),
+                    ? LoadBoundedImage(book.CoverPath, 68)
+                    : GetCachedAssetLogo("ms-appx:///Assets/Store/Square150x150Logo.png", 48),
                 Stretch = (!string.IsNullOrWhiteSpace(book.CoverPath) && File.Exists(book.CoverPath)) ? Stretch.UniformToFill : Stretch.Uniform,
                 Width = 68, Height = 98
             };
@@ -1174,7 +1714,7 @@ public sealed partial class MainWindow : Window
                     if (f is not null)
                     {
                         pickedCoverPath = f.Path;
-                        covImg.Source = LoadBoundedImage(f.Path, 200);
+                        covImg.Source = LoadBoundedImage(f.Path, 68);
                         covImg.Stretch = Stretch.UniformToFill;
                     }
                 }
@@ -1222,7 +1762,7 @@ public sealed partial class MainWindow : Window
                         Glyph = filled ? "\uE735" : "\uE734",
                         FontSize = 15,
                         Foreground = filled
-                            ? new SolidColorBrush(Color.FromArgb(255, 245, 180, 50))
+                            ? BrushStarGold
                             : ui.TextTertiary
                     };
                 }
@@ -1230,7 +1770,7 @@ public sealed partial class MainWindow : Window
             for (int s = 1; s <= 5; s++)
             {
                 int val = s;
-                var sb = new Button { Width = 32, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+                var sb = new Button { Width = 32, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Background = BrushTransparent, BorderThickness = new Thickness(0) };
                 sb.Click += (_, _) =>
                 {
                     selectedRating = selectedRating == val ? 0 : val;
@@ -1308,7 +1848,6 @@ public sealed partial class MainWindow : Window
                     if (!string.IsNullOrWhiteSpace(pickedCoverPath))
                     {
                         CoverImageCache.Clear();
-                        CoverImageCacheOrder.Clear();
                     }
                     await ReloadLibraryAsync();
                     ShowToast(L10n.Get("saved_toast"), InfoBarSeverity.Success, 1800);
@@ -1328,40 +1867,30 @@ public sealed partial class MainWindow : Window
     private static void ClearReaderImageCache()
     {
         ReaderImageCache.Clear();
-        ReaderImageCacheOrder.Clear();
     }
 
     private static BitmapImage LoadBoundedImage(string filePath, int decodeWidth, bool isReaderImage = false)
     {
         int clampedWidth = isReaderImage
-            ? Math.Clamp(decodeWidth, 240, 2200)
-            : Math.Clamp(decodeWidth, 64, 320);
+            ? Math.Clamp(decodeWidth, 240, 1800)
+            : Math.Clamp(decodeWidth, 40, 200);
 
         long ticks = 0;
         try { ticks = File.GetLastWriteTimeUtc(filePath).Ticks; } catch { }
         string key = $"{filePath}|{clampedWidth}|{ticks}";
 
         var cache = isReaderImage ? ReaderImageCache : CoverImageCache;
-        var order = isReaderImage ? ReaderImageCacheOrder : CoverImageCacheOrder;
-        int maxEntries = isReaderImage ? MaxReaderImageCacheEntries : MaxCoverCacheEntries;
-
-        if (cache.TryGetValue(key, out var cached))
+        if (cache.TryGet(key, out var cached))
             return cached;
 
         var bmp = new BitmapImage
         {
             DecodePixelType = DecodePixelType.Logical,
-            DecodePixelWidth = clampedWidth
+            DecodePixelWidth = clampedWidth,
+            UriSource = new Uri(filePath)
         };
-        bmp.UriSource = new Uri(filePath);
 
-        while (cache.Count >= maxEntries && order.Count > 0)
-        {
-            var oldest = order.Dequeue();
-            cache.Remove(oldest);
-        }
-        cache[key] = bmp;
-        order.Enqueue(key);
+        cache.Put(key, bmp);
         return bmp;
     }
 

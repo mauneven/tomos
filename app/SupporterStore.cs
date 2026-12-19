@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Windows.Services.Store;
 using WinRT.Interop;
 
@@ -33,12 +34,18 @@ public sealed class SupporterStore
 
     public event Action<bool>? EntitlementChanged;
 
+    private const int AppModelErrorNoPackage = 15700;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, IntPtr packageFullName);
+
     private static bool HasPackageIdentity()
     {
         try
         {
-            _ = Windows.ApplicationModel.Package.Current.Id;
-            return true;
+            uint len = 0;
+            int rc = GetCurrentPackageFullName(ref len, IntPtr.Zero);
+            return rc != AppModelErrorNoPackage;
         }
         catch
         {

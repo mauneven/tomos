@@ -72,7 +72,21 @@ pub extern "C" fn tomos_get_data_dir() -> *mut c_char {
 
 #[no_mangle]
 pub extern "C" fn tomos_get_library() -> *mut c_char {
-    ffi_guard(|| Ok(library::load_state()))
+    match catch_unwind(|| {
+        let state = library::load_state_shared();
+        to_c_json(Ok(state.as_ref()))
+    }) {
+        Ok(ptr) => ptr,
+        Err(_) => to_c_json::<serde_json::Value>(Err("Internal Rust core panic caught safely".to_string())),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn tomos_release_reader_caches() {
+    let _ = catch_unwind(|| {
+        epub::clear_reader_caches();
+        cbz::clear_reader_caches();
+    });
 }
 
 #[no_mangle]
@@ -522,6 +536,7 @@ mod tests {
         assert_eq!(hits[0].chapter_index, 1);
         assert!(hits[0].snippet.contains("power over your mind"));
 
+        epub::clear_reader_caches();
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -543,7 +558,15 @@ mod tests {
         assert_eq!(p2.page_name, "page_2.jpg");
         assert!(PathBuf::from(&p2.image_path).exists());
 
+        cbz::clear_reader_caches();
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn cbz_natural_sort_leading_zeros_and_case() {
+        let mut names = vec!["ch2/001.png", "ch1/010.png", "ch1/002.png", "Ch1/1.png"];
+        names.sort_by(|a, b| cbz::natural_cmp(a, b));
+        assert_eq!(names, vec!["Ch1/1.png", "ch1/002.png", "ch1/010.png", "ch2/001.png"]);
     }
 
     #[test]
@@ -612,6 +635,8 @@ mod tests {
         assert_eq!(library::load_state().books.len(), 0);
 
         std::env::remove_var("TOMOS_DATA_DIR");
+        epub::clear_reader_caches();
+        cbz::clear_reader_caches();
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

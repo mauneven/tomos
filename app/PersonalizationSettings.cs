@@ -147,10 +147,12 @@ public static class AccentPalettes
     }
 }
 
+[JsonSourceGenerationOptions(WriteIndented = true)]
+[JsonSerializable(typeof(ReadingSettingsState))]
+internal partial class SettingsJsonContext : JsonSerializerContext { }
+
 public static class SettingsStore
 {
-    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
-
     private static string GetPath()
     {
         var dir = Path.Combine(
@@ -167,8 +169,8 @@ public static class SettingsStore
             var path = GetPath();
             if (File.Exists(path))
             {
-                var raw = File.ReadAllText(path);
-                var parsed = JsonSerializer.Deserialize<ReadingSettingsState>(raw, JsonOpts);
+                var raw = File.ReadAllBytes(path);
+                var parsed = JsonSerializer.Deserialize(raw, SettingsJsonContext.Default.ReadingSettingsState);
                 if (parsed is not null) return parsed.Normalize();
             }
         }
@@ -182,7 +184,7 @@ public static class SettingsStore
         {
             var path = GetPath();
             var tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(state.Normalize(), JsonOpts));
+            File.WriteAllBytes(tmp, JsonSerializer.SerializeToUtf8Bytes(state.Normalize(), SettingsJsonContext.Default.ReadingSettingsState));
             File.Move(tmp, path, overwrite: true);
         }
         catch { }

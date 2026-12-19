@@ -1,0 +1,297 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Tomos.ReaderOverlayView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid x:Name="ReaderOverlayRoot"
+          x:FieldModifier="internal"
+          Visibility="Collapsed"
+          Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition x:Name="ReaderTopBarRow" x:FieldModifier="internal" Height="44" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="48" />
+        </Grid.RowDefinitions>
+
+        <!-- Reader Top Toolbar (Translucent / Matches Reading Surface) -->
+        <Grid x:Name="ReaderTopBar"
+              x:FieldModifier="internal"
+              Grid.Row="0"
+              Padding="12,0,148,0"
+              ColumnSpacing="8"
+              Background="Transparent"
+              BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+              BorderThickness="0,0,0,1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Grid x:Name="ReaderDragRegion" x:FieldModifier="internal" Grid.Column="0" Grid.ColumnSpan="3" Background="Transparent" />
+
+            <Button x:Name="ReaderBackBtn"
+                    x:FieldModifier="internal"
+                    Grid.Column="0"
+                    Height="32"
+                    Padding="10,0"
+                    CornerRadius="6"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="OnReaderBackClick">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE72B;" FontSize="13" />
+                    <TextBlock x:Name="ReaderBackLabel" x:FieldModifier="internal" Text="Library" FontSize="12.5" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="0" IsHitTestVisible="False" MaxWidth="520">
+                <TextBlock x:Name="ReaderBookTitleText"
+                           x:FieldModifier="internal"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           TextAlignment="Center"
+                           MaxLines="1"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="ReaderSubtitleText"
+                           x:FieldModifier="internal"
+                           FontSize="11"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextAlignment="Center"
+                           MaxLines="1"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                <ToggleButton x:Name="ReaderTocBtn" x:FieldModifier="internal" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Tag="toc" Click="OnReaderDrawerToggleClick">
+                    <FontIcon Glyph="&#xE8FD;" FontSize="13.5" />
+                </ToggleButton>
+                <ToggleButton x:Name="ReaderSearchBtn" x:FieldModifier="internal" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Tag="search" Click="OnReaderDrawerToggleClick">
+                    <FontIcon Glyph="&#xE721;" FontSize="13.5" />
+                </ToggleButton>
+                <Button x:Name="ReaderQuickBookmarkBtn" x:FieldModifier="internal" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="OnReaderQuickBookmarkClick">
+                    <FontIcon x:Name="ReaderQuickBookmarkIcon" x:FieldModifier="internal" Glyph="&#xE734;" FontSize="13.5" />
+                </Button>
+                <ToggleButton x:Name="ReaderBookmarksBtn" x:FieldModifier="internal" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Tag="bookmarks" Click="OnReaderDrawerToggleClick">
+                    <FontIcon Glyph="&#xE728;" FontSize="13.5" />
+                </ToggleButton>
+                <ToggleButton x:Name="ReaderHighlightsBtn" x:FieldModifier="internal" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Tag="highlights" Click="OnReaderDrawerToggleClick">
+                    <FontIcon Glyph="&#xE70F;" FontSize="13.5" />
+                </ToggleButton>
+                <Button x:Name="ReaderAppearanceBtn" x:FieldModifier="internal" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="OnReaderAppearanceClick">
+                    <FontIcon Glyph="&#xE8D2;" FontSize="13.5" />
+                </Button>
+                <Button x:Name="ReaderFullscreenBtn" x:FieldModifier="internal" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="OnReaderFullscreenClick">
+                    <FontIcon x:Name="ReaderFullscreenIcon" x:FieldModifier="internal" Glyph="&#xE740;" FontSize="13.5" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Reader Main Body + Optional Side Drawer -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="ReaderDrawerColumn" x:FieldModifier="internal" Width="0" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Reading Surface -->
+            <Grid x:Name="ReaderSurfaceGrid" x:FieldModifier="internal" Grid.Column="0" Background="Transparent">
+                <ProgressBar x:Name="ReaderLiveProgressBar"
+                             x:FieldModifier="internal"
+                             Minimum="0" Maximum="100" Value="0"
+                             Height="2" MinHeight="2"
+                             VerticalAlignment="Top"
+                             HorizontalAlignment="Stretch"
+                             IsHitTestVisible="False"
+                             Opacity="0.72"
+                             Canvas.ZIndex="8" />
+
+                <ProgressRing x:Name="ReaderProgressRing"
+                              x:FieldModifier="internal"
+                              Width="36" Height="36"
+                              IsActive="False"
+                              Visibility="Collapsed"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Canvas.ZIndex="10" />
+
+                <!-- 1. Native EPUB Reader Canvas (Deferred via native UserControl x:Load="False") -->
+                <ScrollViewer x:Name="EpubScrollViewer"
+                              x:FieldModifier="internal"
+                              x:Load="False"
+                              Visibility="Collapsed"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              ViewChanged="OnEpubScrollViewChanged">
+                    <StackPanel x:Name="EpubColumnContainer"
+                                x:FieldModifier="internal"
+                                MaxWidth="740"
+                                HorizontalAlignment="Center"
+                                Padding="36,34,36,64"
+                                Spacing="14">
+                        <StackPanel x:Name="EpubBlocksPanel" x:FieldModifier="internal" Spacing="14" />
+                        <Grid Margin="0,28,0,0" ColumnSpacing="12">
+                            <Button x:Name="EpubPrevChapterFooterBtn" x:FieldModifier="internal" HorizontalAlignment="Left" Padding="14,8" CornerRadius="6" Click="OnReaderPrevClick" />
+                            <Button x:Name="EpubNextChapterFooterBtn" x:FieldModifier="internal" HorizontalAlignment="Right" Style="{ThemeResource AccentButtonStyle}" Padding="14,8" CornerRadius="6" Click="OnReaderNextClick" />
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- 2. Native PDF Reader Canvas (Deferred via native UserControl x:Load="False") -->
+                <Grid x:Name="PdfReaderContainer" x:FieldModifier="internal" x:Load="False" Visibility="Collapsed">
+                    <ScrollViewer x:Name="PdfScrollViewer"
+                                  x:FieldModifier="internal"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Auto"
+                                  ViewChanged="OnPdfScrollViewChanged"
+                                  PointerWheelChanged="OnVisualReaderPointerWheelChanged">
+                        <StackPanel x:Name="PdfPagesHost"
+                                    x:FieldModifier="internal"
+                                    Orientation="Horizontal"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Spacing="16"
+                                    Padding="24,20" />
+                    </ScrollViewer>
+                    <Border x:Name="PdfTintOverlay"
+                            x:FieldModifier="internal"
+                            Visibility="Collapsed"
+                            IsHitTestVisible="False" />
+                </Grid>
+
+                <!-- 3. Native CBZ / Manga Reader Canvas (Deferred via native UserControl x:Load="False") -->
+                <Grid x:Name="MangaReaderContainer"
+                      x:FieldModifier="internal"
+                      x:Load="False"
+                      Visibility="Collapsed"
+                      PointerPressed="OnMangaContainerPointerPressed">
+                    <ScrollViewer x:Name="MangaScrollViewer"
+                                  x:FieldModifier="internal"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Auto"
+                                  ViewChanged="OnMangaScrollViewChanged"
+                                  PointerWheelChanged="OnVisualReaderPointerWheelChanged">
+                        <StackPanel x:Name="MangaPagesHost"
+                                    x:FieldModifier="internal"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Spacing="8"
+                                    Padding="16" />
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+
+            <!-- Right Side Drawer (Deferred via native UserControl x:Load="False") -->
+            <Border x:Name="ReaderDrawerBorder"
+                    x:FieldModifier="internal"
+                    x:Load="False"
+                    Grid.Column="1"
+                    Visibility="Collapsed"
+                    Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="1,0,0,0">
+                <Grid Padding="14,12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid Grid.Row="0" Margin="0,0,0,10">
+                        <TextBlock x:Name="ReaderDrawerTitleText" x:FieldModifier="internal" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
+                            <Button x:Name="ReaderExportNotesBtn" x:FieldModifier="internal" Visibility="Collapsed" Width="28" Height="28" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="OnReaderExportNotesClick">
+                                <FontIcon Glyph="&#xEDE1;" FontSize="12" />
+                            </Button>
+                            <Button HorizontalAlignment="Right" Width="28" Height="28" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="OnCloseReaderDrawerClick">
+                                <FontIcon Glyph="&#xE711;" FontSize="11" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                    <AutoSuggestBox x:Name="BookSearchInput"
+                                    x:FieldModifier="internal"
+                                    Grid.Row="1"
+                                    Visibility="Collapsed"
+                                    Margin="0,0,0,10"
+                                    QueryIcon="Find"
+                                    QuerySubmitted="OnBookSearchQuerySubmitted" />
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="ReaderDrawerListPanel" x:FieldModifier="internal" Spacing="4" />
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Reader Bottom Navigation & Progress Bar -->
+        <Grid x:Name="ReaderBottomBar"
+              x:FieldModifier="internal"
+              Grid.Row="2"
+              Padding="16,0"
+              ColumnSpacing="12"
+              Background="Transparent"
+              BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+              BorderThickness="0,1,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Button x:Name="ReaderPrevBtn" x:FieldModifier="internal" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="OnReaderPrevClick">
+                    <FontIcon Glyph="&#xE76B;" FontSize="12.5" />
+                </Button>
+                <Button x:Name="ReaderNextBtn" x:FieldModifier="internal" Width="32" Height="32" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="OnReaderNextClick">
+                    <FontIcon Glyph="&#xE76C;" FontSize="12.5" />
+                </Button>
+            </StackPanel>
+
+            <Slider x:Name="ReaderProgressSlider"
+                    x:FieldModifier="internal"
+                    Grid.Column="1"
+                    Minimum="0"
+                    Maximum="1"
+                    Value="0"
+                    VerticalAlignment="Center"
+                    ValueChanged="OnReaderProgressSliderValueChanged" />
+
+            <StackPanel x:Name="ReaderZoomPanel"
+                        x:FieldModifier="internal"
+                        Grid.Column="2"
+                        Visibility="Collapsed"
+                        Orientation="Horizontal"
+                        Spacing="4"
+                        VerticalAlignment="Center">
+                <Button Width="28" Height="28" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="OnReaderZoomOutClick">
+                    <FontIcon Glyph="&#xE71F;" FontSize="11.5" />
+                </Button>
+                <Button x:Name="ReaderZoomResetBtn" x:FieldModifier="internal" Height="26" Padding="6,0" CornerRadius="5" Background="Transparent" BorderThickness="0" Click="OnReaderZoomResetClick">
+                    <TextBlock x:Name="ReaderZoomText" x:FieldModifier="internal" Text="100%" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" MinWidth="36" TextAlignment="Center" />
+                </Button>
+                <Button Width="28" Height="28" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" Click="OnReaderZoomInClick">
+                    <FontIcon Glyph="&#xE8A3;" FontSize="11.5" />
+                </Button>
+            </StackPanel>
+
+            <Button x:Name="ReaderGoToBtn"
+                    x:FieldModifier="internal"
+                    Grid.Column="3"
+                    Height="28"
+                    Padding="8,0"
+                    CornerRadius="6"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    VerticalAlignment="Center"
+                    Click="OnReaderGoToClick">
+                <TextBlock x:Name="ReaderPositionText"
+                           x:FieldModifier="internal"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           VerticalAlignment="Center"
+                           MinWidth="106"
+                           TextAlignment="Right" />
+            </Button>
+        </Grid>
+    </Grid>
+</UserControl>
